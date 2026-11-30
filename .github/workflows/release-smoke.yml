@@ -344,7 +344,8 @@ jobs:
           (Get-Command handup).Source | Tee-Object -FilePath (Join-Path $logs 'which.txt')
           $out = (handup version --plain | Out-String).Trim()
           $out | Tee-Object -FilePath (Join-Path $logs 'version.txt')
-          if ($out -ne "handup $version") { throw "installed version is '$out', expected 'handup $version'" }
+          $first = ($out -split "`r?`n")[0].Trim()
+          if ($first -ne "handup $version") { throw "installed version is '$first', expected 'handup $version'" }
           if (-not (Test-Path -LiteralPath (Join-Path $dir 'share\handup\web\index.html'))) { throw 'web inbox (share\handup\web) was not installed' }
           "- ${env:TAG} on windows-latest: install.ps1 installed handup $version" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 

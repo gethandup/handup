@@ -16,7 +16,7 @@ Only SHA-256 token hashes are stored. List shows name, creation time, last use a
 
 ## HTTP contract
 
-Use the existing [remote listener](../remote.md) or loopback HTTP. Prefer Tailscale HTTPS; direct mode still requires TLS and explicit risk acceptance. Submit credentials are bearer tokens, not browser sessions. Host/Origin protections still apply.
+Use the existing [remote listener](../remote.md) or loopback HTTP. Prefer Tailscale HTTPS; behind a [tunnel](../remote.md#tunnel-mode) the tunnel provides HTTPS; direct mode still requires TLS and explicit risk acceptance. Submit credentials are bearer tokens, not browser sessions. Host/Origin protections still apply.
 
 | Allowed method/path | Access |
 | --- | --- |

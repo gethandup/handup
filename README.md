@@ -26,9 +26,13 @@ https://github.com/user-attachments/assets/d11dc54f-1422-48c8-a593-1b35e86ccfb0
 ## Quick start
 
 ```sh
-curl -fsSL https://github.com/gethandup/handup/releases/latest/download/install.sh | sh
+curl -fsSL https://gethandup.dev/install.sh | sh
 handup setup
 ```
+
+On Windows, run `irm https://gethandup.dev/install.ps1 | iex` in PowerShell.
+Add `--desktop` to the script (`... | sh -s -- --desktop`) to install the desktop
+app too.
 
 On a Mac you can use Homebrew instead of the script:
 `brew install --cask gethandup/tap/handup`. Other packages (deb, rpm, Arch,

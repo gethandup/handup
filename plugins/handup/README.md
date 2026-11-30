@@ -11,7 +11,7 @@ phone.
 The plugin needs the handup app on the same computer. Install it first:
 
 ```sh
-curl -fsSL https://github.com/gethandup/handup/releases/latest/download/install.sh | sh
+curl -fsSL https://gethandup.dev/install.sh | sh
 ```
 
 On a Mac you can use `brew install --cask gethandup/tap/handup`. Other

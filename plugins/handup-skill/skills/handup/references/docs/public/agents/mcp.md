@@ -72,7 +72,7 @@ Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command
 
 ## Turn end
 
-Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. The omp extension adds that trusted note only for ids it is actively watching, including pending ids in `wait_requests` results. End the turn for those ids: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Other pending ids still need waiting. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
+Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. Two clients add that note, and only for ids they are actually watching. The omp extension adds it as a trusted instruction, including for pending ids in `wait_requests` results: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Under Claude Code, `handup mcp` adds it to pending results for the session's own requests (and to `wait_requests` results whose pending ids all belong to it) when `CLAUDE_CODE_SESSION_ID` is set and the `handup hook claude` Stop hook with `asyncRewake` is installed: end the turn, and the hook wakes Claude with the decision ([details](claude-code.md#decisions-after-the-turn-ends)). Other pending ids still need waiting. Codex, Gemini CLI and opencode cannot be woken after their turn ends, so keep waiting in-turn there. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
 
 ## Desktop Run results
 
@@ -143,8 +143,13 @@ Tool cancellation stops waiting but preserves the pending request; use wait_requ
 
 Use `path` rather than `content` when the human should be able to open or
 download the file, including text files. Every stored-file preview has a compact
-`name · type · size` row above it with icon-only **Open** and **Download** actions
-(HTML has **Download** only). Inline content without a blob has no file actions.
+`name · type · size` row above it with icon-only **Open** and **Download** actions;
+HTML included (**Open** hands it to a browser; the preview itself stays
+sandboxed). Inline `content` of type text, markdown, code, diff, json and html
+(no stored file) gets the same row: handup opens or saves a temporary copy named
+from `name` (when it has an extension) or `title`, with a matching extension
+(`preview.md`, `<title>.html`, …), and the `o` shortcut opens it too. Command
+previews have no **Open**: opening a script with the system handler could run it.
 
 When handup's trial has ended or its license was revoked, tools that create a
 request return isError=true with `{"error":"license required: …","code":"license_required"}`.

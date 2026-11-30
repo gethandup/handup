@@ -13,7 +13,7 @@ every other harness needs a hook you add yourself.
 | Harness | End-of-turn event | Final-text field | Can a later reply wake it? |
 | --- | --- | --- | --- |
 | omp | built in (`session_stop`) | handled by the extension | Yes, through the extension |
-| Claude Code | built in (`Stop`) | handled by `handup hook claude` | Yes, through the installed `asyncRewake` Stop hook |
+| Claude Code | built in (`Stop`) | handled by `handup hook claude` | Yes, through the installed `asyncRewake` Stop hook: notice replies and decisions on pending approvals or questions |
 | Codex | `Stop` (legacy: `notify`) | `last_assistant_message` (`last-assistant-message`) | No; only a synchronous Stop hook waiting within its timeout, or on the next prompt |
 | Cursor | `stop`, after `afterAgentResponse` | `afterAgentResponse` `text` | No; only a synchronous `stop` hook returning `followup_message` |
 | Gemini CLI | `AfterAgent` | `prompt_response` | No; only a synchronous hook, within its timeout |
@@ -74,8 +74,11 @@ summary cut at 16,000 characters) as a notice for the session, then waits for
 replies as it always does: a typed reply wakes Claude even when idle, OK or
 Dismiss does nothing ([notice replies](claude-code.md#notice-replies)). No
 notice is posted when the message is empty or the session is already waiting
-on a pending approval or question. Stop does not fire when you interrupt
-Claude. Rerunning `handup integrate claude` keeps working: it is the same hook.
+on a pending approval or question; the hook then waits on that approval and
+wakes Claude with your decision
+([decisions](claude-code.md#decisions-after-the-turn-ends)). Stop does not
+fire when you interrupt Claude. Rerunning `handup integrate claude` keeps
+working: it is the same hook.
 
 **Notification hook.** To hear when Claude waits on you, post a notice from the
 `Notification` event. Its input adds `message`, an optional `title` and

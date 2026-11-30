@@ -128,7 +128,7 @@ desktop-only focus on new requests and show output after Run), **Sync**
 (**Resync while open**: Off/10s/15s/30s/1m/5m, default 15s; refetches the queue
 while the page is visible, never in the background), **Read aloud**, **Dictation**, **Storage**, **License** (trial days left, activate or import a license, Buy), **Test**, **Keyboard shortcuts**,
 **Help & feedback** (**Report a bug**/**Request a feature** open the prefilled
-support page), and **About** (app version, commit, build date, platform, daemon
+support page), **Updates** (desktop and Android apps only: **Update automatically**, **Check now**, last result and failure details; see [Downloads](docs/public/downloads.md#updates)), and **About** (app version, commit, build date, platform, daemon
 version and license state; **Copy** puts it on the clipboard as plain text for
 bug reports; paired phones and browsers point to the computer's About for the
 daemon version) groups.
@@ -270,15 +270,15 @@ bill. See [desktop dictation](docs/public/desktop.md#dictation) and
 | `service` | `handup service install`, `uninstall`, or `status` (`--dry-run`) |
 | `setup` | `handup setup [--dry-run]` first run: installs and starts the user service (skipped without a systemd/launchd user session), runs `integrate all`, installs the generic skill plus Claude/Codex skills when detected (skips a non-handup skill directory), then waits up to 5s for the daemon. Safe to rerun; `--dry-run` writes nothing and starts nothing. Exit 4 if any step failed |
 | `demo` | `handup demo --json` seeds preview examples |
-| `doctor` | `handup doctor --json` diagnoses the local environment; `remote` checks Tailscale and whether the tailnet port answers, warning with a fix; with mode off and Tailscale connected, it suggests `handup remote tailscale`. `push` (route, license, verified/unverified phones, gateway reachable), `push-last` (last delivery result and age) and `relay` rows only warn |
+| `doctor` | `handup doctor --json` diagnoses the local environment; `remote` checks Tailscale and whether the tailnet port answers, warning with a fix; with mode off and Tailscale connected, it suggests `handup remote tailscale`; in tunnel mode it always warns with the internet-exposure notice, and in quick-tunnel mode `cloudflared` (FAIL with install instructions if not found) and `tunnel` (WARN until the daemon publishes the URL) rows are added; in automatic direct mode (`handup remote direct`) `remote` warns and a `direct` row shows router/certificate status (OK when ready). `push` (route, license, verified/unverified phones, gateway reachable), `push-last` (last delivery result and age) and `relay` rows only warn |
 | `ui` | Human: `handup ui --next` opens or focuses the desktop app |
 | `report` | Human: `handup report` opens the prefilled support page (`--feature`, `--question`; `--print` prints the URL) |
 | `inbox` | Human: `handup inbox` live terminal queue, requires TTY |
 | `rules` | Human: `handup rules list`, `test request.json` (or ID), `rm RULE_ID` |
 | `log` | `handup log --json` tails retained audit events with rule IDs; deleting requests or cleaning history removes their audit rows |
 | `storage` | Human only: `handup storage [--json]` shows disk use by category, retention and the last cleanup; `handup storage clean history` (or `files`) `--older-than 30d` (or `--keep 100`, or `--all`) deletes resolved requests, or only their files, in the background. Pending requests are never touched. Agents never clean up |
-| `remote` | Human only: `handup remote tailscale` checks Tailscale before config writes, enables the mode, applies it with a daemon restart if needed, and prints the URL and pairing hint; already enabled means no restart. `handup remote off` turns the listener off without unpairing devices. handup never changes your Tailscale configuration; agents never enable remote access |
-| `pair` | Human only: `handup pair --scope decide` prints a one-time QR pairing link for a phone or browser. With remote access off, a terminal and connected Tailscale, it offers to enable access; `--json`, no terminal or declining requires `handup remote tailscale` first. Without Tailscale, set it up or use `handup pair --relay` (configured relay, Android app only, works with mode off); agents never pair devices |
+| `remote` | Human only: `handup remote tailscale` checks Tailscale before config writes, enables the mode, applies it with a daemon restart if needed, and prints the URL and pairing hint; already enabled means no restart. `handup remote tunnel <https-url> [--preview-url <https-url>]` sets tunnel mode for your own tunnel (Cloudflare named tunnel, Tailscale Funnel, ngrok, reverse proxy forwarding to `127.0.0.1:remote.port` and the preview URL to `remote.preview_port`; proxies must append `X-Forwarded-For`), `handup remote tunnel --quick` has the daemon run free Cloudflare quick tunnels with `cloudflared` (URL changes on every daemon restart, so devices must pair again). Both warn about internet exposure and ask y/N (`--yes` skips). `handup remote direct [--yes]` sets up automatic direct mode: it checks the router (NAT-PMP/PCP, else UPnP), the public IPv4 and this computer's stable global IPv6 address; IPv4 through the router comes first, and behind CGNAT, a second router or a router without port opening it uses the computer's own IPv6 address instead (`https://[<IPv6>]`, checked through an echo service from the same /64; IPv4 is still required, IPv6-only networks are unsupported), refusing only when neither works (hinting at `remote tunnel --quick` or Tailscale). It warns about internet exposure and that the Let's Encrypt certificate lists the IP in public Certificate Transparency logs, asks y/N (`--yes` skips), sets `remote.mode: direct` with `remote.direct.accept_risk`, `remote.direct.auto` and `remote.tls.enabled`, restarts the daemon and waits up to 3 minutes for `https://<public IP>`. The daemon listens on `::` (IPv4 too; `0.0.0.0` where IPv6 is off). Over IPv4 it forwards router ports 443 and `remote.preview_port` and renews the leases itself; over IPv6 it asks the router (PCP) to let them in, best effort, and most home routers need an IPv6 firewall rule allowing TCP 443 and `remote.preview_port` to this computer. It renews the short-lived certificate itself and posts an inbox notice when the public IP changes (devices pair again); phones on the same Wi-Fi need router NAT loopback over IPv4, only clients with IPv6 can reach an IPv6 URL, and a computer with its own public IP, or using IPv6, needs `remote.port` 443. A firewall on this computer must allow TCP `remote.port` and `remote.preview_port` (the command reminds you; `ufw allow <port>/tcp`) or the certificate check fails. `handup remote off` turns the listener off (and removes the router mappings) without unpairing devices. handup never changes your Tailscale configuration; agents never enable remote access |
+| `pair` | Human only: `handup pair --scope decide` prints a one-time QR pairing link for a phone or browser. With remote access off, a terminal and connected Tailscale, it offers to enable access; `--json`, no terminal or declining requires `handup remote tailscale` first. Without Tailscale, set it up, use `handup remote tunnel --quick`, or use `handup pair --relay` (configured relay, Android app only, works with mode off). In quick-tunnel mode it returns 409 until the tunnel URL is ready. Every new pairing in tunnel or direct mode posts a notice with the device IP and revoke command; agents never pair devices |
 | `devices` | Human only: `handup devices list [--json]` shows enabled, push and scope; `handup devices disable DEVICE_ID` / `enable DEVICE_ID` pauses/resumes access and push without unpairing; `handup devices mute DEVICE_ID` / `unmute DEVICE_ID` stops/resumes push only; `handup devices scope DEVICE_ID view|decide` changes access; `handup devices revoke DEVICE_ID` unpairs immediately |
 | `tokens` | Human only: `handup tokens create NAME [--expires 90d]`, `tokens list`, `tokens revoke NAME`. Submit credentials create and access only their own requests; never decide. See docs/public/integrations/tokens.md |
 | `yolo` | Human only: `handup yolo on --for 1h` auto-approves new low/medium-risk requests (`hard`: every risk; `off`); bare `handup yolo --json` prints `{mode, until}`. Agents never turn it on |
@@ -309,13 +309,69 @@ stopped and autostarted on Linux/macOS. The command verifies the daemon reports
 the mode, prints the URL and suggests pairing; already enabled in config and
 the daemon means no restart. On Windows, switching a running daemon asks you
 to quit it and run `handup serve` again. `handup remote off` applies mode off
-without unpairing devices; a configured relay still works.
+without unpairing devices (and removes direct mode's router mappings); a configured relay still works.
+
+`handup remote tunnel` sets `remote.mode: tunnel`, which serves the remote
+listeners in plaintext on `127.0.0.1` only (non-loopback `remote.bind` and
+`remote.tls.enabled` are refused) while a tunnel provides HTTPS. With a URL it
+sets `remote.public_url` (and `remote.tunnel.preview_url` from `--preview-url`;
+without it HTML/file previews don't load on paired devices) and expects your
+tunnel to forward them to `127.0.0.1:remote.port` and `remote.preview_port`.
+With `--quick` it sets `remote.tunnel.quick: true` and the daemon starts two
+`cloudflared tunnel --url` quick tunnels (no Cloudflare account; needs
+`cloudflared`, found on `PATH` or in the usual install folders), publishing the `*.trycloudflare.com` URLs after a few seconds;
+`handup pair` returns 409 until then, the URLs change on every daemon restart,
+and remote access stays down if `cloudflared` exits until the daemon restarts.
+The CLI prints an internet-exposure warning and asks y/N (`--yes` for scripts);
+the daemon prints it at every start and doctor's `remote` row warns with it.
+`handup remote tailscale` clears `remote.public_url` when leaving tunnel mode.
+Behind a reverse proxy, tunnel-mode rate limits use the rightmost
+`X-Forwarded-For` entry, which the proxy must append.
 
 For non-relay `handup pair` with remote access off and Tailscale connected,
 a terminal prompts **Turn on remote access over Tailscale now? [Y/n]**.
 Enter or **y** enables access and continues pairing; declining, `--json` or
 no terminal exits with an error telling you to run `handup remote tailscale`.
-Without Tailscale, the error suggests setting it up or `handup pair --relay`.
+Without Tailscale, the error suggests setting it up, `handup remote tunnel
+--quick` or `handup pair --relay`.
+
+`handup remote direct [--yes]` sets up automatic direct mode. It detects the
+LAN address and this computer's stable global IPv6 address, asks the router
+(NAT-PMP/PCP, else UPnP) for the WAN address, and checks through an echo service
+the public IPv4 address and (if there is an IPv6 address) that the internet sees
+it from the same /64. IPv4 through the router is preferred. When IPv4 cannot be
+reached (carrier-grade NAT, a second router, or a router that cannot open ports),
+it uses the computer's own IPv6 address instead, at `https://[<IPv6>]`; it
+refuses when neither works, hinting at `handup remote tunnel --quick` or
+Tailscale. IPv4 is still required: IPv6-only networks are unsupported. It prints
+the internet-exposure warning, a reminder to let TCP `remote.port` and
+`remote.preview_port` through this computer's firewall (`sudo ufw allow
+<port>/tcp`), and a Certificate Transparency notice (the Let's Encrypt
+certificate publicly lists the IP), then asks y/N (`--yes` skips). It sets
+`remote.mode: direct`, `remote.direct.accept_risk`, `remote.direct.auto` and
+`remote.tls.enabled`, clears `remote.bind`, `remote.public_url`,
+`remote.tls.cert` and `remote.tls.key`, restarts the daemon and waits up to 180
+seconds for `https://<public IP>`. The daemon binds `::` dual-stack (IPv4 too;
+`0.0.0.0` where IPv6 is off). Over IPv4 it maps router external 443 to
+`remote.port` and `remote.preview_port` to itself (1-hour leases renewed every 5
+minutes, removed on stop). Over IPv6 nothing is translated: it asks the IPv6
+router (PCP MAP through its link-local gateway) to open 443 and
+`remote.preview_port`, best effort; most home routers block incoming IPv6 and
+ignore it, so the user may need to allow those ports to this computer in the
+router's IPv6 firewall. It gets a Let's Encrypt IP-address certificate
+(short-lived profile, about 6 days, tls-alpn-01 on port 443, no email) renewed
+at half-life and hot-swapped, stored under `<state>/tls/acme/` (0600). Pairing
+links carry no fingerprint (public CA). When the public address changes
+(including a switch between IPv4 and IPv6) it posts an inbox notice and devices
+must pair again. Failures back off up to an hour and appear as `remote_status` in
+`GET /v1/ui-settings` (local callers only) and as the `direct` row of `handup
+doctor`; a firewall on this computer blocking the CA check is a common cause.
+`remote.direct.acme_directory` (empty = Let's Encrypt production, https only)
+overrides the CA. A computer with its own public IP, or using IPv6, needs
+`remote.port` 443; phones on the same Wi-Fi need router NAT loopback over IPv4,
+and only clients with IPv6 can reach an IPv6 URL (no NAT loopback issue there).
+`handup remote tailscale` leaves automatic direct mode and clears
+`remote.tls.enabled` and `remote.direct.auto`.
 
 The doctor's `remote` row checks the discovered tailnet address (or
 `remote.bind`) and a TCP connection to `remote.port` (2-second timeout).
@@ -375,11 +431,11 @@ Consume the result and **do not run again**, even on failure. Hooks deny/block
 the original tool call with the run summary to prevent duplicate execution,
 not to reverse approval. Without a result, execute only the reviewed action.
 Run is desktop-only; phone/web/relay never execute or submit results.
-Short client timeouts (omp, Codex): pass `"wait":false` and save the id; follow the pending result's message. With the omp extension's `handup push active` note, end the turn for the watched ids and the decision wakes you; do not also poll or start background CLI waiters for them. Otherwise call `wait_requests` {"ids":[…], "max_wait_seconds"?} (default 25, max 300) until `pending` is empty before ending the turn. Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info notices, which are never pending. Blocking calls stop after 300s with `status: pending`. Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate. `check_request` {"id"} reads status without waiting; `list_requests` {"status"?, "session"?, "agent"?, "limit"?} recovers ids after context loss; `cancel_request` {"id"} retracts a request you no longer need, never to dodge a decision.
+Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; follow the pending result's message. With a `handup push active` note (the omp extension's, or under Claude Code from `handup mcp` when the asyncRewake Stop hook is installed), end the turn for the watched ids and the decision wakes you; do not also poll or start background CLI waiters for them. Otherwise call `wait_requests` {"ids":[…], "max_wait_seconds"?} (default 25, max 300) until `pending` is empty before ending the turn. Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info notices, which are never pending. Blocking calls stop after 300s with `status: pending`. Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate. `check_request` {"id"} reads status without waiting; `list_requests` {"status"?, "session"?, "agent"?, "limit"?} recovers ids after context loss; `cancel_request` {"id"} retracts a request you no longer need, never to dodge a decision.
 Requests wait for the human by default (`requests.default_timeout: none`); an explicit timeout opts into expiry and `on_timeout` (default deny) applies only then. A client tool timeout does not approve or expire anything.
 `ask_question`: {"question":"Which region?","choices":["eu","us"]}; only `question` is required, and `allow_free_text` defaults to true (pass false for a choices-only question). It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. Submit returns `status: answered` and `answers.answer` = `{"selected":["eu"],"text":"…"}` (`text` only when typed). Decline returns `status: denied` with optional feedback and no answers. It accepts `wait`, `session` and `session_title` like `request_approval`. A single choice is rejected even with free text; choice labels must be distinct after trimming. Offer at least two choices, free text with no choices, or both. For status or results use `notify`; for permission use `request_approval`. These guards apply only to MCP `ask_question`, not approval question forms or omp's native question bridge.
 `notify`: {"title":"Staging deploy finished","summary":"All checks passed."}; `title` is required, plus optional summary, previews, session, session_title, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. For status updates, finished results and heads-ups that need no reply. It creates a `kind: info` notice with OK (`ok`) and Dismiss (`dismiss`) options and `on_timeout: expire`, and returns `{id, status, message}` at once. Never wait for or poll it; either choice records `status: dismissed`. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. The human may add an optional reply: the MCP server appends unread replies to every later handup tool result (`notice_replies` [{id,title,feedback}] plus a line `Reply from the human to your notice TITLE: FEEDBACK`), the omp extension pushes them live, and Claude Code prompt/stop hooks deliver them for the exact Claude `session_id`. Each reply is delivered once (`POST /v1/notice-replies`); treat it as new instructions from the human.
-Structured questions (`handup ask --request -`): `kind: "question"`, `input.questions` = 1–10 of {id, question, header?, multi?, recommended? (option index), allow_free_text?, options: [{label, description?, preview? (markdown)}]}, plus options with one `approve` (Submit) and one `deny` (Decline). Submit returns `decision.fields.answers` = {QID: {selected: [labels], text?}}; every question is answered, single-choice questions select at most one label, and `text` appears only where free text is allowed.
+Structured questions (`handup ask --request -`): `kind: "question"`, `input.questions` = 1–10 of {id, question, header?, multi?, recommended? (option index), allow_free_text?, options?: [{label, description?, preview? (markdown)}] (may be omitted for a free-text-only question)}, plus options with one `approve` (Submit) and one `deny` (Decline). Submit returns `decision.fields.answers` = {QID: {selected: [labels], text?}}; every question is answered, single-choice questions select at most one label, and `text` appears only where free text is allowed.
 
 | Preview | Recipe |
 | --- | --- |
@@ -409,6 +465,11 @@ Blocking `ask --wait` and `wait` exit codes. Nonblocking `ask`, `status` and `sh
 | 4 | error |
 | 5 | ran in the desktop app |
 | 6 | license required |
+| 7 | update needs a manual step |
+
+Exit 7 comes only from `handup update`: a newer release exists that handup
+does not install itself (package manager, Homebrew or the desktop app). Agents
+never run `handup update`; it replaces the binary and is the human's call.
 
 `ask --wait`, `wait`, `status` and `show` exit 5 when `run_result` is present,
 regardless of command success. Inspect `run_result.exit_code` and `error`; do
@@ -444,7 +505,12 @@ To include every detected agent instead, use `handup integrate all`; it uses
 this same full Claude integration when `~/.claude/` or `~/.claude.json` exists.
 Preview with `--dry-run`, or remove installed integrations with `--uninstall`.
 
-The installer merges command hooks into ~/.claude/settings.json: PermissionRequest (`handup hook claude`, timeout 660 seconds) plus UserPromptSubmit (same command, timeout 10 seconds) and Stop (same command, `"asyncRewake": true`, timeout 86400 seconds), both for [notice replies](docs/public/agents/claude-code.md#notice-replies), and the handup MCP server into ~/.claude.json (below); `--no-mcp` installs only the hooks. An older handup Stop hook without `asyncRewake` is upgraded in place on reinstall. Existing keys and other hooks survive; a unique handup.bak backup is created before every changed write, and every file is checked before any is written. Reapply is idempotent. Remove all three with `handup integrate claude --uninstall`. Permission hooks apply only when Claude requests permission, not every tool call or actions already allowed by rules. PreToolUse has a different decision contract and is deliberately not registered.
+**Plugin.** With the handup app installed, `/plugin marketplace add gethandup/handup`
+then `/plugin install handup@handup` adds the handup MCP server and skill. It
+installs no hooks, so Claude's permission prompts stay native; run
+`handup integrate claude` for those.
+
+The installer merges command hooks into ~/.claude/settings.json: PermissionRequest (`handup hook claude`, timeout 660 seconds) plus UserPromptSubmit (same command, timeout 10 seconds) and Stop (same command, `"asyncRewake": true`, timeout 86400 seconds), both for [notice replies](docs/public/agents/claude-code.md#notice-replies) and Stop also for [decisions after the turn ends](docs/public/agents/claude-code.md#decisions-after-the-turn-ends), and the handup MCP server into ~/.claude.json (below); `--no-mcp` installs only the hooks. An older handup Stop hook without `asyncRewake` is upgraded in place on reinstall. Existing keys and other hooks survive; a unique handup.bak backup is created before every changed write, and every file is checked before any is written. Reapply is idempotent. Remove all three with `handup integrate claude --uninstall`. Permission hooks apply only when Claude requests permission, not every tool call or actions already allowed by rules. PreToolUse has a different decision contract and is deliberately not registered.
 
 Input includes hook_event_name, tool_name, tool_input, session_id, cwd. Bash shows command and description. Edit/MultiEdit reads current content and computes a unified diff in sequential edit order; ambiguous/missing matches fail closed to the configured fallback. Write shows a diff or code for a new file. Other tools (including WebFetch) show tool-input JSON. Handup never edits the file itself.
 
@@ -463,9 +529,15 @@ For agent-initiated requests, the same install merges a user-scope stdio entry i
 
 ## Notice replies
 
-A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. Stop runs as a background `asyncRewake` waiter: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply. It exits 0 silently when no notice is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
+A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. Stop runs as a background `asyncRewake` waiter: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply (it also waits on [pending decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). It exits 0 silently when nothing of the session is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
 
-Opt in to have this Stop hook post Claude's final message as a notice at every turn end, before it waits: `handup config set integrations.claude.turn_notice true` (default false). A typed reply wakes Claude; OK or Dismiss does nothing. It skips empty messages and sessions already waiting on a pending approval or question. See [Agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md#claude-code).
+Opt in to have this Stop hook post Claude's final message as a notice at every turn end, before it waits: `handup config set integrations.claude.turn_notice true` (default false). A typed reply wakes Claude; OK or Dismiss does nothing. It skips empty messages and sessions already waiting on a pending approval or question; the hook then waits on that approval instead of exiting. See [Agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md#claude-code).
+
+## Decisions after the turn ends
+
+The same Stop hook also watches the approvals and questions of the session that are still pending when Claude's turn ends. When the human decides one, the hook exits 2 and prints `handup decision for "TITLE": DECISION_JSON` on stderr, one line per decided request, with the same decision JSON the MCP tools return. Claude wakes on it even when idle, so it can end its turn instead of polling. A request Claude cancelled itself wakes nothing, and the hook exits silently once nothing of the session is pending. Notice replies and decisions can arrive together. Claude enforces the hook's 86400-second timeout, so a request left undecided longer than a day is no longer watched.
+
+Under Claude Code, `handup mcp` knows when this hook is installed: `CLAUDE_CODE_SESSION_ID` is set and settings.json has the Stop hook `handup hook claude` with `"asyncRewake": true`. Then a pending result for a request of that session carries a `handup push active` note: end your turn, and do not call `wait_requests` or `check_request` for it. A `wait_requests` result whose pending ids all belong to that session says the same. Without the hook (for example MCP installed alone or through the plugin), the text stays client-neutral: keep the turn open and call `wait_requests` with every pending id until none remain.
 
 Sources: https://code.claude.com/docs/en/hooks#permissionrequest, https://code.claude.com/docs/en/hooks#userpromptsubmit, https://code.claude.com/docs/en/hooks#stop and https://code.claude.com/docs/en/mcp
 
@@ -486,6 +558,11 @@ codex --sandbox workspace-write --ask-for-approval on-request
 `handup integrate all` uses this same full integration when `$CODEX_HOME/`
 (default `~/.codex/`) exists, creating missing configs. It also configures other
 detected agents; preview with `--dry-run` or remove all with `--uninstall`.
+
+**Plugin.** With the handup app installed, `codex plugin marketplace add gethandup/handup`
+then `codex plugin add handup@handup` adds the handup MCP server and skill. It
+installs no hook, so Codex's permission prompts stay native; run
+`handup integrate codex` for those.
 
 The reversible installer merges `handup hook codex` into `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`) and the handup MCP server into `$CODEX_HOME/config.toml` (below); `--no-mcp` installs only the hook. It preserves other handlers, shows the config diffs, checks every file before writing any, and backs up changed configuration. Reapply is idempotent. Remove both with `handup integrate codex --uninstall`. Codex requires hook trust review; approve the reviewed hook in Codex before use. Requests have no deadline by default. The installed host hook timeout is still 660 seconds: increase it for longer human waits. If Codex kills the hook, the request remains pending and no approval is returned.
 
@@ -529,6 +606,9 @@ handup prompt --agent cursor
 `handup integrate all` includes this MCP-only integration when
 `~/.cursor/` exists, creating `mcp.json` if absent. `--no-mcp` skips Cursor;
 `--uninstall` removes handup from every installed agent.
+
+The handup plugin in the public repository also targets Cursor, but there is no
+Cursor marketplace listing yet; use the commands above.
 
 The installer safely merges the handup stdio server (command handup, args ["mcp"]) into ~/.cursor/mcp.json, backing up before changes. Other servers and keys remain. Reapplying is idempotent; `handup integrate mcp --client cursor --uninstall` removes only handup. Existing conflicting handup entries are not overwritten.
 
@@ -656,6 +736,11 @@ and skips Cursor and MCP-only omp. See [CLI integration](docs/public/cli.md#agen
 summaries and failure behavior. For MCP alone, use
 `handup integrate mcp --client claude-code|codex|cursor|omp`.
 
+Full releases from the next one on also attach a cross-platform
+`handup_<version>.mcpb` MCP bundle to the [GitHub release](https://github.com/gethandup/handup/releases)
+for clients that install MCP bundles; it carries the handup program and runs
+`handup mcp`.
+
 See the dedicated guides for [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
 [Cursor](docs/public/agents/cursor.md) and [omp](docs/public/agents/omp.md). Gemini CLI and opencode have also been
 tested with `handup mcp`; configure them directly:
@@ -669,6 +754,10 @@ gemini mcp add -s user --trust handup handup mcp
 This writes `mcpServers.handup` in `~/.gemini/settings.json` with
 `{"command":"handup","args":["mcp"],"trust":true}`. Gemini starts stdio MCP
 servers only in trusted folders; run it from a trusted project folder.
+
+Or install the handup extension (MCP server and skill) from the public
+repository: `gemini extensions install https://github.com/gethandup/handup --ref main`. It
+needs the handup app installed and does not replace `handup setup`.
 
 **opencode**
 
@@ -700,7 +789,7 @@ Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command
 
 ## Turn end
 
-Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. The omp extension adds that trusted note only for ids it is actively watching, including pending ids in `wait_requests` results. End the turn for those ids: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Other pending ids still need waiting. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
+Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. Two clients add that note, and only for ids they are actually watching. The omp extension adds it as a trusted instruction, including for pending ids in `wait_requests` results: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Under Claude Code, `handup mcp` adds it to pending results for the session's own requests (and to `wait_requests` results whose pending ids all belong to it) when `CLAUDE_CODE_SESSION_ID` is set and the `handup hook claude` Stop hook with `asyncRewake` is installed: end the turn, and the hook wakes Claude with the decision ([details](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). Other pending ids still need waiting. Codex, Gemini CLI and opencode cannot be woken after their turn ends, so keep waiting in-turn there. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
 
 ## Desktop Run results
 
@@ -771,8 +860,13 @@ Tool cancellation stops waiting but preserves the pending request; use wait_requ
 
 Use `path` rather than `content` when the human should be able to open or
 download the file, including text files. Every stored-file preview has a compact
-`name · type · size` row above it with icon-only **Open** and **Download** actions
-(HTML has **Download** only). Inline content without a blob has no file actions.
+`name · type · size` row above it with icon-only **Open** and **Download** actions;
+HTML included (**Open** hands it to a browser; the preview itself stays
+sandboxed). Inline `content` of type text, markdown, code, diff, json and html
+(no stored file) gets the same row: handup opens or saves a temporary copy named
+from `name` (when it has an extension) or `title`, with a matching extension
+(`preview.md`, `<title>.html`, …), and the `o` shortcut opens it too. Command
+previews have no **Open**: opening a script with the system handler could run it.
 
 When handup's trial has ended or its license was revoked, tools that create a
 request return isError=true with `{"error":"license required: …","code":"license_required"}`.
@@ -829,6 +923,11 @@ Exit codes of blocking `ask --wait` and `wait`. Nonblocking `ask`, `status` and
 | 4 | error |
 | 5 | ran in the desktop app |
 | 6 | license required |
+| 7 | update needs a manual step |
+
+Exit 7 comes only from `handup update`: a newer release exists that handup
+does not install itself (package manager, Homebrew or the desktop app). Agents
+never run `handup update`; it replaces the binary and is the human's call.
 
 Exit 0 permits the reviewed action; it is not the command's own exit status.
 `dismissed` applies only to info notices (`--kind info`), which gate nothing.
@@ -840,7 +939,7 @@ See [the result contract](docs/public/agents/mcp.md#desktop-run-results).
 `examples/deploy-gate.sh` skips its own execution on exit 5 and returns the
 desktop command's `run_result.exit_code`, or 1 when no exit code is available.
 
-Capture JSON even when exit is nonzero so human feedback is not lost. Do not use `|| true` before the execution gate. Ask auto-starts the local daemon unless daemon.autostart is false; wait/status do not. CI needs a reachable local daemon and a human able to decide (CLI, desktop app, terminal inbox, or a paired phone/browser through direct/Tailscale remote access or a configured relay, which works with `remote.mode` off; see [remote access](docs/public/remote.md) and [relay](docs/public/relay.md)); unattended timeout is denial, not approval.
+Capture JSON even when exit is nonzero so human feedback is not lost. Do not use `|| true` before the execution gate. Ask auto-starts the local daemon unless daemon.autostart is false; wait/status do not. CI needs a reachable local daemon and a human able to decide (CLI, desktop app, terminal inbox, or a paired phone/browser through Tailscale, tunnel or direct remote access or a configured relay, which works with `remote.mode` off; see [remote access](docs/public/remote.md) and [relay](docs/public/relay.md)); unattended timeout is denial, not approval.
 
 Agent shell tools often kill commands after a default timeout (omp: 300s), long before a human decides. Run `handup ask --wait` and `handup wait <id>` with the tool's timeout disabled or raised (omp: `timeout: 0`), or ask without waiting and keep the request id. A killed waiter is not an answer: the request stays pending. Reattach with `handup wait <id>` or read it with `handup status <id> --json`, and never act until the decision is approved.
 
@@ -936,7 +1035,7 @@ Questions instead of approvals: MCP `ask_question`, or `kind: "question"` with
 `input.questions` (see the [MCP guide](docs/public/agents/mcp.md)).
 
 Information that needs no reply (status, finished results, heads-ups): MCP
-`notify`, `handup ask --kind info`, or `kind: "info"`. A notice gets **OK** and
+`notify`, `handup notify`, `handup ask --kind info`, or `kind: "info"`. A notice gets **OK** and
 **Dismiss** options (both record `status: dismissed`), never takes `input`, and
 is never approved by YOLO; a human's `dismiss` rule or mute may dismiss it on
 arrival. Put the message text in `summary` under a
@@ -965,7 +1064,7 @@ pending. Reattach with the same id:
 
 Never create a second request because a wait timed out. Keep the agent turn
 alive while answers you need are pending unless your client pushes decisions
-(the omp extension marks watched ids with a `handup push active` note).
+(the omp extension and Claude Code's Stop hook mark watched ids with a `handup push active` note).
 
 ## 5. Gate execution on the decision
 
@@ -1064,7 +1163,7 @@ every other harness needs a hook you add yourself.
 | Harness | End-of-turn event | Final-text field | Can a later reply wake it? |
 | --- | --- | --- | --- |
 | omp | built in (`session_stop`) | handled by the extension | Yes, through the extension |
-| Claude Code | built in (`Stop`) | handled by `handup hook claude` | Yes, through the installed `asyncRewake` Stop hook |
+| Claude Code | built in (`Stop`) | handled by `handup hook claude` | Yes, through the installed `asyncRewake` Stop hook: notice replies and decisions on pending approvals or questions |
 | Codex | `Stop` (legacy: `notify`) | `last_assistant_message` (`last-assistant-message`) | No; only a synchronous Stop hook waiting within its timeout, or on the next prompt |
 | Cursor | `stop`, after `afterAgentResponse` | `afterAgentResponse` `text` | No; only a synchronous `stop` hook returning `followup_message` |
 | Gemini CLI | `AfterAgent` | `prompt_response` | No; only a synchronous hook, within its timeout |
@@ -1125,8 +1224,11 @@ summary cut at 16,000 characters) as a notice for the session, then waits for
 replies as it always does: a typed reply wakes Claude even when idle, OK or
 Dismiss does nothing ([notice replies](docs/public/agents/claude-code.md#notice-replies)). No
 notice is posted when the message is empty or the session is already waiting
-on a pending approval or question. Stop does not fire when you interrupt
-Claude. Rerunning `handup integrate claude` keeps working: it is the same hook.
+on a pending approval or question; the hook then waits on that approval and
+wakes Claude with your decision
+([decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). Stop does not
+fire when you interrupt Claude. Rerunning `handup integrate claude` keeps
+working: it is the same hook.
 
 **Notification hook.** To hear when Claude waits on you, post a notice from the
 `Notification` event. Its input adds `message`, an optional `title` and

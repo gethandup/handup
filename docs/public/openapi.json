@@ -3962,7 +3962,14 @@
           },
           "remote_mode": {
             "type": "string",
-            "description": "`remote.mode`: off, tailscale, or direct."
+            "description": "`remote.mode`: off, tailscale, direct, or tunnel."
+          },
+          "remote_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Base URL paired devices reach once the remote listener is up (for a\nquick tunnel, after `cloudflared` reports it); null until then and for\npaired devices."
           },
           "remote_warning": {
             "type": [
@@ -3970,6 +3977,13 @@
               "null"
             ],
             "description": "Direct-mode risk warning; UIs show it as a persistent banner when set."
+          },
+          "remote_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`remote.direct.auto` setup progress or the reason it is stuck (router,\ncertificate); null when not applicable and for paired devices."
           },
           "pair_relay": {
             "type": "boolean",

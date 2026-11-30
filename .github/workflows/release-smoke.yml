@@ -1,7 +1,9 @@
 # Installs a published handup release on clean GitHub runners and exercises it:
 # the install one-liner, the daemon, a full request round trip, the Linux .deb,
-# the Homebrew cask and the macOS .dmg. It only downloads public release files;
-# it needs no secrets and never builds anything.
+# the Homebrew cask and the macOS .dmg, install.sh --desktop (Linux x86-64
+# AppImage, macOS .app) and, on Windows, install.ps1 in Windows PowerShell 5.1.
+# It only downloads public release files; it needs no secrets and never builds
+# anything.
 name: release-smoke
 on:
   workflow_dispatch:
@@ -172,6 +174,32 @@ jobs:
             kill "$DAEMON_PID" 2> /dev/null || true
           fi
 
+      - name: Install the desktop app with install.sh --desktop
+        if: runner.os == 'macOS' || (runner.os == 'Linux' && matrix.arch == 'amd64')
+        run: |
+          set -euo pipefail
+          if [ "$LATEST" = true ]; then
+            curl -fsSL "https://github.com/$REPO/releases/latest/download/install.sh" | sh -s -- --desktop 2>&1 | tee "$LOGS/install-desktop.txt"
+          else
+            curl -fsSL "https://github.com/$REPO/releases/download/$TAG/install.sh" | HANDUP_VERSION="$TAG" sh -s -- --desktop 2>&1 | tee "$LOGS/install-desktop.txt"
+          fi
+          grep -q 'Checksum verified' "$LOGS/install-desktop.txt"
+          # The app is only checked on disk, never launched.
+          if [ "$RUNNER_OS" = macOS ]; then
+            app=""
+            for candidate in /Applications/handup.app "$HOME/Applications/handup.app"; do
+              if [ -d "$candidate" ]; then app="$candidate"; break; fi
+            done
+            test -n "$app" || { echo "::error::handup.app was not installed"; exit 1; }
+            find "$app/Contents/MacOS" -type f | tee -a "$LOGS/install-desktop.txt"
+            test -n "$(find "$app/Contents/MacOS" -type f)"
+          else
+            appimage="$HOME/.local/bin/handup-desktop.AppImage"
+            test -x "$appimage" || { echo "::error::$appimage was not installed"; exit 1; }
+            test "$(dd if="$appimage" bs=1 skip=1 count=3 2> /dev/null)" = ELF
+          fi
+          echo "- $TAG on ${{ matrix.os }}: install.sh --desktop installed the desktop app" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Verify checksums (and minisign signature when published)
         run: |
           set -euo pipefail
@@ -263,5 +291,84 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: handup-smoke-${{ matrix.os }}
+          path: ${{ env.LOGS }}
+          if-no-files-found: warn
+
+  # install.ps1 in Windows PowerShell 5.1 (`shell: powershell`), the shell a
+  # fresh Windows machine has. GITHUB_PATH would hide a PATH bug, so a second
+  # step finds handup through the user PATH the installer wrote to the registry.
+  windows:
+    needs: resolve
+    name: smoke (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      LATEST: ${{ needs.resolve.outputs.latest }}
+    steps:
+      - name: Install with install.ps1 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = Join-Path $env:RUNNER_TEMP 'handup-logs'
+          New-Item -ItemType Directory -Force -Path $logs | Out-Null
+          "LOGS=$logs" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $PSVersionTable | Out-String | Tee-Object -FilePath (Join-Path $logs 'powershell.txt')
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "expected Windows PowerShell 5.1, got $($PSVersionTable.PSVersion)" }
+          if ($env:LATEST -eq 'true') {
+            $url = "https://github.com/$env:REPO/releases/latest/download/install.ps1"
+          } else {
+            $url = "https://github.com/$env:REPO/releases/download/$env:TAG/install.ps1"
+          }
+          $env:HANDUP_VERSION = $env:TAG
+          $env:HANDUP_DESKTOP = '0'
+          $global:LASTEXITCODE = 0
+          irm $url | iex *>&1 | Tee-Object -FilePath (Join-Path $logs 'install.txt')
+          # install.ps1 reports failure through LASTEXITCODE: `exit` would close an `irm | iex` terminal.
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed (see the log above)" }
+
+      - name: handup version (fresh step, PATH from the user registry)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $logs = $env:LOGS
+          $version = $env:TAG.TrimStart('v')
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $dir = $null
+          foreach ($entry in ($userPath -split ';')) {
+            if ($entry -and (Test-Path -LiteralPath (Join-Path $entry 'handup.exe'))) { $dir = $entry; break }
+          }
+          if (-not $dir) { throw "handup.exe is not on the user PATH: $userPath" }
+          "handup.exe found through the user PATH in $dir" | Tee-Object -FilePath (Join-Path $logs 'path.txt')
+          $env:Path = "$dir;$env:Path"
+          (Get-Command handup).Source | Tee-Object -FilePath (Join-Path $logs 'which.txt')
+          $out = (handup version --plain | Out-String).Trim()
+          $out | Tee-Object -FilePath (Join-Path $logs 'version.txt')
+          if ($out -ne "handup $version") { throw "installed version is '$out', expected 'handup $version'" }
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'share\handup\web\index.html'))) { throw 'web inbox (share\handup\web) was not installed' }
+          "- ${env:TAG} on windows-latest: install.ps1 installed handup $version" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Re-run install.ps1 (already up to date)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:LATEST -eq 'true') {
+            $url = "https://github.com/$env:REPO/releases/latest/download/install.ps1"
+          } else {
+            $url = "https://github.com/$env:REPO/releases/download/$env:TAG/install.ps1"
+          }
+          $env:HANDUP_VERSION = $env:TAG
+          $env:HANDUP_DESKTOP = '0'
+          $global:LASTEXITCODE = 0
+          $out = (irm $url | iex *>&1 | Out-String)
+          $out | Tee-Object -FilePath (Join-Path $env:LOGS 'reinstall.txt')
+          if ($LASTEXITCODE -ne 0) { throw "second install.ps1 run failed" }
+          if ($out -notmatch 'Already up to date') { throw 'second run did not report "Already up to date"' }
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: handup-smoke-windows-latest
           path: ${{ env.LOGS }}
           if-no-files-found: warn

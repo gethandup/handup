@@ -117,7 +117,7 @@ pending. Reattach with the same id:
 
 Never create a second request because a wait timed out. Keep the agent turn
 alive while answers you need are pending unless your client pushes decisions
-(the omp extension marks watched ids with a `handup push active` note).
+(the omp extension and Claude Code's Stop hook mark watched ids with a `handup push active` note).
 
 ## 5. Gate execution on the decision
 

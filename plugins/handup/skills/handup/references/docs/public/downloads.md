@@ -33,7 +33,7 @@ agents; see the [quick start](index.md#quick-start).
 | macOS Intel / Apple Silicon | Homebrew cask, tar.gz | Beta; not notarized. |
 | macOS desktop app (universal) | .dmg | Beta; not notarized; needs the CLI daemon installed too. |
 | Android | APK (sideload) | Beta companion app for the daemon on your computer. |
-| Windows x86-64 | zip | Beta; CLI and daemon, no background service. |
+| Windows x86-64 | PowerShell install script, zip | Beta; CLI and daemon, no background service. |
 | Windows desktop app, x86-64 | NSIS installer (.exe) | Beta; not code-signed; bundles the CLI daemon. |
 | Self-hosted relay, Linux x86-64 / ARM64 server | tar.gz (from v0.1.7) | Optional; see [Self-hosted relay](#self-hosted-relay). |
 
@@ -49,7 +49,7 @@ For glibc-based Linux distributions, such as Debian, Ubuntu, Fedora and Arch.
 Alpine uses musl; use the [Alpine APK package](#alpine) instead of this script.
 
 ```sh
-curl -fsSL https://github.com/gethandup/handup/releases/latest/download/install.sh | sh
+curl -fsSL https://gethandup.dev/install.sh | sh
 ```
 
 The script detects your OS and CPU (x86-64 or ARM64), downloads the matching
@@ -64,6 +64,22 @@ sudo and refuses to install if the checksum is missing or wrong.
 | --- | --- | --- |
 | `HANDUP_INSTALL_DIR` | `~/.local/bin` | Install directory (must be writable). |
 | `HANDUP_VERSION` | latest | Release tag to install, e.g. `v0.1.0`. |
+| `HANDUP_DESKTOP` | unset | `1` also installs the desktop app, same as `--desktop`. |
+| `HANDUP_RELEASES_URL` | `https://github.com/gethandup/handup/releases` | Release host. |
+
+`https://gethandup.dev/install.sh` redirects to the `install.sh` of the latest
+release; the script is the same file the release publishes.
+
+To also install the desktop app, pass `--desktop`:
+
+```sh
+curl -fsSL https://gethandup.dev/install.sh | sh -s -- --desktop
+```
+
+On x86-64 Linux this downloads `handup-desktop_<version>_amd64.AppImage`,
+verifies it against `checksums.txt` and installs it as
+`handup-desktop.AppImage` next to `handup` (it does not start it). Other CPUs
+have no desktop build, so the script installs the CLI and says so.
 
 ### Arch Linux
 
@@ -121,7 +137,7 @@ brew install --cask gethandup/tap/handup
 ```
 
 The install script above also works on macOS. Builds exist for Intel and Apple
-Silicon. The binary is not notarized: the cask removes the download quarantine
+Silicon. Add `--desktop` to also install the desktop app (below). The binary is not notarized: the cask removes the download quarantine
 flag for you.
 
 ### Desktop app
@@ -135,6 +151,11 @@ normally:
 xattr -dr com.apple.quarantine /Applications/handup.app
 ```
 
+`install.sh --desktop` does this for you: it verifies the `.dmg` against
+`checksums.txt`, copies **handup.app** to `/Applications` (or `~/Applications`
+when `/Applications` is not writable) and prints the `xattr` command, without
+opening the app.
+
 Install the CLI as well (above); daemon notification banners on macOS need the
 desktop app. See [desktop app on macOS](desktop.md#macos).
 
@@ -145,7 +166,36 @@ Windows x86-64 is a beta. Each release has the desktop installer
 `handup_<version>_windows_amd64.zip`; check them against `checksums.txt` like
 the other downloads.
 
-Download those assets from the [Windows downloads page](https://gethandup.dev/downloads?platform=windows)
+### PowerShell install script
+
+In Windows PowerShell 5.1 or PowerShell 7:
+
+```powershell
+irm https://gethandup.dev/install.ps1 | iex
+```
+
+The script installs the CLI zip for your account only, with no administrator
+prompt: it downloads `handup_<version>_windows_amd64.zip`, verifies it against
+the release `checksums.txt` (SHA-256; also the release signature when minisign
+is on `PATH`), unblocks `handup.exe`, unpacks it and the `share` folder
+(the [web inbox](web.md)) to `%LOCALAPPDATA%\Programs\handup` and adds that
+folder to your user `PATH`. Open a new terminal to pick up the `PATH`. When run
+interactively it asks whether to also install the desktop app; that runs
+`handup-desktop_<version>_amd64-setup.exe` after the same checksum check, so
+SmartScreen can still ask once (see [Windows security warnings](#windows-security-warnings)).
+Re-running it upgrades in place.
+
+Set variables before the command, for example
+`$env:HANDUP_VERSION = "v0.1.16"; irm https://gethandup.dev/install.ps1 | iex`:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HANDUP_INSTALL_DIR` | `%LOCALAPPDATA%\Programs\handup` | Install directory. |
+| `HANDUP_VERSION` | latest | Release tag to install, e.g. `v0.1.16`. |
+| `HANDUP_DESKTOP` | ask | `1` installs the desktop app without asking, `0` skips it. |
+| `HANDUP_RELEASES_URL` | `https://github.com/gethandup/handup/releases` | Release host. |
+
+Or download the assets yourself from the [Windows downloads page](https://gethandup.dev/downloads?platform=windows)
 or the [public release](https://github.com/gethandup/handup/releases/latest).
 Do not run `install.sh` in PowerShell, Git Bash, MSYS or Cygwin: that script is
 for Linux and macOS. Inside WSL, use the Linux instructions for your distribution.
@@ -155,14 +205,15 @@ for Linux and macOS. Inside WSL, use the Linux instructions for your distributio
 Run `handup-desktop_<version>_amd64-setup.exe`. It installs for your account
 only (no administrator prompt) to `%LOCALAPPDATA%\handup`, adds a Start menu
 entry and bundles `handup.exe` next to the app; the app starts the daemon on
-launch. The installer is not code-signed, so SmartScreen shows "Windows
-protected your PC" on first run: choose **More info**, then **Run anyway**.
+launch. The installer is not code-signed, so Windows warns before the first
+run; see [Windows security warnings](#windows-security-warnings).
 Uninstall from Settings › Apps. See [desktop app](desktop.md) for what is
 not supported on Windows yet.
 
 ### CLI
 
-Unzip `handup_<version>_windows_amd64.zip`, put `handup.exe` on your `PATH`
+To install by hand instead of with the script above, unzip
+`handup_<version>_windows_amd64.zip`, put `handup.exe` on your `PATH`
 (or add `%LOCALAPPDATA%\handup` from the desktop install), keeping the `share`
 folder beside `handup.exe` (it holds the [web inbox](web.md)), then start the
 daemon in its own terminal unless the desktop app is running:
@@ -193,6 +244,33 @@ falls back to `%USERPROFILE%`, so `handup setup`, `handup integrate` and
 `handup skill install` work in a plain Windows session. The omp extension also
 works on Windows: see [omp](agents/omp.md#optional-native-bridge-extension).
 
+### Windows security warnings
+
+handup's Windows builds are not code-signed, so Windows treats them as coming
+from an unknown publisher. None of these steps need an administrator account.
+
+1. **Check the download first.** In PowerShell, in the download folder:
+
+   ```powershell
+   Get-FileHash .\handup-desktop_<version>_amd64-setup.exe -Algorithm SHA256
+   ```
+
+   The hash must match that file's line in the release's `checksums.txt`
+   (case does not matter). If it doesn't, delete the file and download it again.
+2. **SmartScreen** shows "Windows protected your PC" and "Unknown publisher"
+   when you open the installer: choose **More info**, then **Run anyway**. It
+   asks once per downloaded file.
+3. **CLI zip:** Windows marks files from a downloaded zip as coming from the
+   internet. If Windows blocks `handup.exe`, unblock the zip before extracting:
+   right-click it › **Properties** › **Unblock**, or run
+   `Unblock-File .\handup_<version>_windows_amd64.zip`.
+4. **Smart App Control** (Windows 11, Windows Security › App & browser control)
+   blocks unsigned apps outright, with no **Run anyway**. If it is **On**,
+   Windows will not run the Windows build; use handup inside
+   [WSL](#linux) with the Linux instructions instead.
+5. **Antivirus** may quarantine a new unsigned binary. Restore it from the
+   antivirus's quarantine only if its hash matches `checksums.txt`.
+
 ### Known issues in v0.1.10 and earlier
 
 These Windows bugs are fixed for the next release. Until you can upgrade:
@@ -219,8 +297,8 @@ These Windows bugs are fixed for the next release. Until you can upgrade:
 
 Download `handup-android_<version>_arm64.apk` on the phone, allow your browser
 to install unknown apps when Android asks, and open it. Pair it with
-`handup pair` on the computer. See [mobile](mobile.md), which also links an
-[Obtainium](https://obtainium.imranr.dev) setup for automatic APK updates.
+`handup pair` on the computer. The app then updates itself; see
+[Updates](#updates) and [mobile](mobile.md#install-android).
 
 ## Self-hosted relay
 
@@ -232,7 +310,7 @@ not this computer's. Each is a static (musl) build with the `handup-relay`
 binary, `LICENSE` and `THIRD_PARTY_NOTICES.md`; verify it like any other
 download (below). The website's downloads page lists them under **Self-hosted
 relay (Linux server)**. You need a relay only when a phone cannot reach your
-computer over Tailscale; see [relay setup](relay.md#run-a-relay).
+computer over Tailscale or a [tunnel](remote.md#tunnel-mode); see [relay setup](relay.md#run-a-relay).
 
 ## Verify a download
 
@@ -263,27 +341,59 @@ handup doctor --json
 `handup skill install`; see [first-run setup](cli.md#first-run-setup). See
 [agent setup](agents/mcp.md) to configure one agent at a time.
 
-To decide from a phone, iPhone or another computer, pair it over Tailscale:
+To decide from a phone, iPhone or another computer, pair it over Tailscale
+(or a [tunnel](remote.md#tunnel-mode)):
 see [remote access](remote.md) for the Android app and
 [use handup in a browser](web.md) for the web inbox (included from v0.1.2).
 
 ## Updates
 
-Every update is a new binary release; see the [changelog](https://github.com/gethandup/handup/releases).
+handup checks for a newer release once a day. Every update is a new binary
+release; see the [changelog](https://github.com/gethandup/handup/releases).
+Update files are verified against the release signatures before anything is
+installed. The check reads a small public file at gethandup.dev, which forwards
+to GitHub Releases (the app asks GitHub directly if gethandup.dev does not
+answer); it sends only the handup version.
 
-- Install script: re-run the same one-liner. It upgrades only when the release is
-  newer by SemVer precedence (a prerelease such as `v1.2.0-rc.1` is older than
-  `v1.2.0`), keeps the previous binary as `handup.backup.<date>` (newest three kept)
-  and restores it if the new binary fails to start.
-- Debian/Fedora/Alpine/Arch: install the newer package file the same way.
-- Desktop app: install the newer AppImage, package or `.dmg` over the old one;
-  on Windows, quit the app and run the newer installer.
-- Homebrew: `brew upgrade --cask handup`.
-- Android: install the newer APK over the old one, or let Obtainium do it.
+- Desktop app: **Settings → Updates**, on by default. Linux AppImage and macOS
+  installs download and install in the background, never during a Run, then
+  offer **Restart to update**. On Windows the installer runs when you press
+  **Restart to update** or quit the app. Linux `.deb` and `.rpm` installs, and
+  every install with automatic updates off, show **Install vX.Y.Z**; the system
+  asks you to authorize it. **Check now** looks immediately. To update by hand,
+  install the newer AppImage, package or `.dmg` over the old one; on Windows,
+  quit the app and run the newer installer.
+- Android app: **Settings → Updates**, on by default. The first time, Android
+  asks you to allow handup to install unknown apps; press **Allow installing
+  updates**. After that the app downloads the update and installs it once you
+  leave the app (the app restarts). To keep [Obtainium](https://obtainium.imranr.dev)
+  in charge instead, turn automatic updates off. You can also install the newer
+  APK by hand over the old one.
+- Command line, install script: run `handup update` (`--check` only reports,
+  `--json` prints JSON). It replaces itself, keeps the previous binary as
+  `handup.backup.<date>` (newest three kept), restores it if the new binary
+  fails to start, and restarts the daemon's user service. Re-running the
+  one-liner still works; it upgrades only when the release is newer by SemVer
+  precedence (a prerelease such as `v1.2.0-rc.1` is older than `v1.2.0`). To let
+  the daemon do it when idle, run `handup config set updates.auto_install true`.
+- Debian/Fedora/Alpine/Arch packages and Homebrew: `handup update` prints the
+  command (`sudo apt install ./<file>`, `brew upgrade --cask handup`, …) and
+  exits 7. Install the newer package file the same way, or run
+  `brew upgrade --cask handup`.
+- Windows CLI installed with `install.ps1`: run the `irm … | iex` command again;
+  it upgrades in place (and prints "Already up to date" when current).
+- The CLI bundled with the desktop app is updated with the app.
 - Self-hosted relay: replace the `handup-relay` binary with the newer archive's
   and restart the relay.
 
-After updating the binary:
+The daemon posts one "update available" notice in the inbox per version. A
+failed automatic update gives one notice per failed version; the details are in
+**Settings → Updates** and `handup doctor`. After an app update, a **What's
+new** card shows the release notes. Turn the daemon's check off with
+`handup config set updates.check false`; see [privacy](https://gethandup.dev/privacy).
+
+After updating the binary by hand (`handup update` already restarts the
+daemon's user service):
 
 1. Restart the daemon so it loads the new executable:
    `systemctl --user restart handup.service` on Linux, or
@@ -313,7 +423,9 @@ installer backups. Configuration and data are kept.
 Packages: `sudo pacman -R handup`, `sudo apt remove handup`, `sudo dnf remove handup`,
 `sudo apk del handup`, `brew uninstall --cask handup`. Run `handup service uninstall`
 first if you installed the user service. Windows: uninstall the desktop app from
-Settings › Apps, or delete the unzipped `handup.exe`.
+Settings › Apps. For the CLI, delete the folder `install.ps1` used
+(`%LOCALAPPDATA%\Programs\handup`, or `HANDUP_INSTALL_DIR`) and remove it from
+your user `PATH`, or delete the unzipped `handup.exe`.
 
 ## Source and documentation
 

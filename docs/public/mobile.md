@@ -9,8 +9,14 @@ sidebar:
 The handup mobile app is a companion to the daemon on your computer, not a
 daemon of its own. For a direct connection, set up
 [Tailscale](remote.md#tailscale-recommended) on both devices, then run
-`handup remote tailscale` on the computer. It is the recommended route; a
-configured [relay](relay.md) also works with remote access off.
+`handup remote tailscale` on the computer. It is the recommended route. Without
+Tailscale, [tunnel mode](remote.md#tunnel-mode) (`handup remote tunnel
+--quick`) reaches the computer over HTTPS, as does [automatic direct
+mode](remote.md#automatic-setup) (`handup remote direct`, which needs a router
+that opens ports, or an IPv6 address on the computer when your provider shares
+its IPv4 address; a phone on the home Wi-Fi also needs router NAT loopback over
+IPv4, and a phone needs IPv6 to reach an IPv6 address). A configured
+[relay](relay.md) also works with remote access off.
 
 Android is a beta, sideloaded APK published with each handup release
 (`handup-android_<version>_arm64.apk`); there is no Play Store listing or
@@ -36,11 +42,24 @@ release. Verify it against the release checksums first if you can (see
 [downloads](downloads.md#verify-a-download)). No Android SDK, Rust toolchain
 or application source is needed. The phone app then pairs with your computer.
 
-For automatic updates, install [Obtainium](https://obtainium.imranr.dev) and
-open [this link](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.handup.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fgethandup%2Fhandup%22%2C%22author%22%3A%22gethandup%22%2C%22name%22%3A%22handup%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Ehandup-android_%5C%22%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D)
+The app updates itself. **Settings → Updates** has **Update automatically**
+(on by default), **Check now** and the last result. The first update asks you
+to allow handup to install unknown apps (**Allow installing updates**, a
+one-time Android permission). The app then downloads each new release, checks
+its signature, and installs it once you leave the app; the app restarts. A new
+release also shows one **Update available** line, and after an update a
+**What's new** card with the release notes. If an update fails you get one
+notice per version; the details stay in **Settings → Updates**. Dev builds do
+not update.
+
+[Obtainium](https://obtainium.imranr.dev) still works. To let it handle
+updates, turn **Update automatically** off and open
+[this link](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.handup.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fgethandup%2Fhandup%22%2C%22author%22%3A%22gethandup%22%2C%22name%22%3A%22handup%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Ehandup-android_%5C%22%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D)
 on the phone. Obtainium tracks the GitHub releases, installs only the
 `handup-android_` APK (not the Alpine Linux `.apk` packages in the same
-release), skips prereleases, and notifies you when a new version is out.
+release), skips prereleases, and notifies you when a new version is out. You
+can also install a newer APK by hand over the old one. See
+[updates](downloads.md#updates).
 
 ## Pairing
 
@@ -49,7 +68,8 @@ release), skips prereleases, and notifies you when a new version is out.
 2. In the app, tap **Scan QR code** and point the camera at the QR code. Or
    paste the printed link (`http://100.x.y.z:7466/pair#code=…`) into
    **Pairing link** and tap **Pair with link**. If the phone can't run
-   Tailscale, use `handup pair --relay` instead: the app then talks to the daemon through
+   Tailscale, use `handup remote tunnel --quick` (see [tunnel mode](remote.md#tunnel-mode))
+   or `handup pair --relay` instead; the relay makes the app talk to the daemon through
    your [end-to-end encrypted relay](relay.md) (`…/pair#ch=…`).
 3. The code works once and expires after two minutes.
 
@@ -57,7 +77,8 @@ If remote access is off and Tailscale is connected, `handup pair` on a
 terminal asks **Turn on remote access over Tailscale now? [Y/n]**. Enter or
 **y** enables it and continues pairing. With `--json`, no terminal, or a
 declined prompt, run `handup remote tailscale` first. Without Tailscale, set
-it up or use a configured relay with `handup pair --relay`.
+it up, run `handup remote tunnel --quick`, or use a configured relay with
+`handup pair --relay`.
 
 If `handup pair` reports that remote access is waiting for Tailscale, connect
 Tailscale on the computer (`sudo tailscale up` on Linux, or open the Tailscale
@@ -252,11 +273,13 @@ read-only; deletion still needs **Can decide**.
   disabled (`allowBackup="false"`). On iOS the Keychain would be used through
   the `keyring` crate.
 - **TLS pinning.** When the pairing link carries a certificate fingerprint
-  (`fp=`, e.g. `direct` mode with its self-signed certificate), the app accepts
+  (`fp=`, e.g. manual `direct` mode with its self-signed certificate), the app accepts
   only a server certificate whose SHA-256 matches it. Without a fingerprint,
-  HTTPS URLs are checked against the public web roots. In `tailscale` mode the
+  HTTPS URLs, such as a tunnel's or automatic direct mode's Let's Encrypt
+  certificate, are checked against the public web roots. In `tailscale` mode the
   daemon listens on plain HTTP inside the tailnet, and WireGuard provides the
-  encryption.
+  encryption. In `tunnel` mode the daemon listens on plain HTTP on
+  `127.0.0.1` and the tunnel provides HTTPS.
 - **Relay pairing.** A relay link carries the daemon's Noise static public key
   (`pk=`) and the device's relay bearer credential (`dk=`). The app pins the
   key and runs `Noise_IK_25519_ChaChaPoly_SHA256` with the
@@ -651,7 +674,11 @@ open icon to hand it to another app. Each viewed file has **Open** and
 once; more than one file downloads as a single `.zip` that keeps the folder
 layout. On Android the `.zip` goes through the same save picker; the desktop
 app asks where to save, starting in your Downloads folder.
-HTML files only open in the sandboxed preview; download them instead.
+HTML files open in a browser app like any other file; inside handup they render
+only in the sandboxed preview. Inline text, Markdown, code, diff, JSON and HTML
+previews (no stored file) show the same **Open** and **Download** row and hand a
+temporary copy, named after the preview (`preview.md`, `<title>.html`, …), to
+another app or the save picker. Command previews have no **Open**.
 
 Image previews keep **Fit**, **−**, the percentage and **+** visible over the
 bottom-right of the image in narrow panes; no hover is needed. **Fit** fits the
@@ -703,7 +730,7 @@ Android 15's daily `dataSync` limit; reopening the app resumes queued work.
 ### Official app: licensed push gateway
 
 Install the official APK, install a [signed license](license.md) on the computer,
-and pair the phone (Tailscale, direct, or relay). The default daemon backends
+and pair the phone (Tailscale, tunnel, direct, or relay). The default daemon backends
 are `[desktop, push]`; existing
 explicit lists must include `push` to use it. A trial alone is not enough, and
 you do not need your own Firebase project or service-account credentials.
@@ -833,7 +860,7 @@ the app discards the old ticket and verifies the new token. Computers paired
 through a [relay](relay.md#push-notifications) also register the token at the
 relay, scoped to that pairing's channel; that path does not use gateway tickets.
 The daemon's licensed `push` and self-hosted `fcm` backends can reach relay-paired
-phones as well as direct/Tailscale phones; relay `push: wake` or `push: title`
+phones as well as direct/Tailscale/tunnel phones; relay `push: wake` or `push: title`
 wake-ups remain independent. Token refresh is synchronized while the app is
 running, and on the next launch after an Android background refresh; pairing
 the same computer again registers again. Registration retries when the daemon

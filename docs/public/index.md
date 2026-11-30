@@ -2,8 +2,8 @@
 title: Install handup and connect your AI agents
 description: Install handup, connect Claude Code, Codex, Cursor or omp, and send your first approval request. Review it from your terminal, desktop or paired phone.
 hero:
-  title: handup setup and approval guides
-  tagline: The approval inbox for AI agents. Your agents ask before risky actions like migrations, releases and emails. You see exactly what they want to do and approve or deny from your terminal, desktop or phone.
+  title: handup docs
+  tagline: Install handup, connect your agents, and approve, deny or answer their requests from your terminal, desktop or phone.
   actions:
     - text: Download
       link: https://gethandup.dev/downloads
@@ -27,16 +27,24 @@ earlier). [Download it](https://gethandup.dev/downloads), or on Linux (glibc) or
 install it from a terminal:
 
 ```sh
-curl -fsSL https://github.com/gethandup/handup/releases/latest/download/install.sh | sh
+curl -fsSL https://gethandup.dev/install.sh | sh
 handup setup
 ```
 
 The Linux archive requires glibc. On Alpine, use the
 [musl APK package](downloads.md#alpine) instead of the install script.
 
-On Windows, download the [desktop EXE or CLI ZIP](downloads.md#windows)
-instead of running the install script. The desktop app starts the daemon;
-for the CLI ZIP, run `handup serve` in its own terminal.
+On Windows, run the PowerShell installer (it never needs administrator
+rights), or download the [desktop EXE or CLI ZIP](downloads.md#windows):
+
+```powershell
+irm https://gethandup.dev/install.ps1 | iex
+```
+
+The desktop app starts the daemon; with the CLI only, run `handup serve` in its
+own terminal. Add `--desktop` to the Linux and macOS script
+(`curl -fsSL https://gethandup.dev/install.sh | sh -s -- --desktop`) to install
+the desktop app too.
 
 On a Mac, `brew install --cask gethandup/tap/handup` works too. Packages and
 the desktop and Android apps are in [downloads](downloads.md). You never need

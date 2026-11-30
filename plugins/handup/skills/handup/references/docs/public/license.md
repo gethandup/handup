@@ -44,6 +44,39 @@ handup license import ~/license       # a copy of <data dir>/license from anothe
 **Settings → License → Import license file** does the same. An imported license
 carries no key, so it is never rechecked online.
 
+## Certificate errors
+
+Releases after v0.1.13 trust the same certificate authorities as your system
+(the Windows certificate store, the macOS keychain or the system CA bundle on
+Linux) as well as a bundled list; v0.1.13 and earlier trust only the bundled
+list. If activation fails with a certificate error such as
+`invalid peer certificate: UnknownIssuer`, something between you and
+gethandup.dev is usually replacing its certificate: antivirus HTTPS or web
+scanning, a company proxy, a VPN, or a filtered network. Updating handup fixes
+this when that tool's certificate is trusted by your system.
+
+Activate once from another network (a phone hotspot works), or get the signed
+license with a tool that uses the same trust as your browser and import it.
+On Windows, in PowerShell (replace `YOUR-LICENSE-KEY` with your key):
+
+```powershell
+$r = Invoke-RestMethod -Method Post -Uri https://gethandup.dev/api/license -ContentType 'application/json' -Body (@{ key = 'YOUR-LICENSE-KEY' } | ConvertTo-Json)
+$r.license | Out-File -Encoding ascii "$env:USERPROFILE\handup-license.txt"
+handup license import "$env:USERPROFILE\handup-license.txt"
+```
+
+On macOS or Linux:
+
+```sh
+curl -fsS https://gethandup.dev/api/license -H 'content-type: application/json' \
+  -d '{"key":"YOUR-LICENSE-KEY"}' | jq -r .license > ~/handup-license.txt
+handup license import ~/handup-license.txt
+```
+
+This makes the same request handup makes and installs the same signed license.
+Imported licenses are never rechecked online. If neither works, email
+support@gethandup.dev and we will send you the license file.
+
 ## Trial
 
 The trial starts when the daemon first runs and is recorded in the data and state

@@ -23,7 +23,7 @@ then `/plugin install handup@handup` adds the handup MCP server and skill. It
 installs no hooks, so Claude's permission prompts stay native; run
 `handup integrate claude` for those.
 
-The installer merges command hooks into ~/.claude/settings.json: PermissionRequest (`handup hook claude`, timeout 660 seconds) plus UserPromptSubmit (same command, timeout 10 seconds) and Stop (same command, `"asyncRewake": true`, timeout 86400 seconds), both for [notice replies](docs/public/agents/claude-code.md#notice-replies), and the handup MCP server into ~/.claude.json (below); `--no-mcp` installs only the hooks. An older handup Stop hook without `asyncRewake` is upgraded in place on reinstall. Existing keys and other hooks survive; a unique handup.bak backup is created before every changed write, and every file is checked before any is written. Reapply is idempotent. Remove all three with `handup integrate claude --uninstall`. Permission hooks apply only when Claude requests permission, not every tool call or actions already allowed by rules. PreToolUse has a different decision contract and is deliberately not registered.
+The installer merges command hooks into ~/.claude/settings.json: PermissionRequest (`handup hook claude`, timeout 660 seconds) plus UserPromptSubmit (same command, timeout 10 seconds) and Stop (same command, `"asyncRewake": true`, timeout 86400 seconds), both for [notice replies](docs/public/agents/claude-code.md#notice-replies) and Stop also for [decisions after the turn ends](docs/public/agents/claude-code.md#decisions-after-the-turn-ends), and the handup MCP server into ~/.claude.json (below); `--no-mcp` installs only the hooks. An older handup Stop hook without `asyncRewake` is upgraded in place on reinstall. Existing keys and other hooks survive; a unique handup.bak backup is created before every changed write, and every file is checked before any is written. Reapply is idempotent. Remove all three with `handup integrate claude --uninstall`. Permission hooks apply only when Claude requests permission, not every tool call or actions already allowed by rules. PreToolUse has a different decision contract and is deliberately not registered.
 
 Input includes hook_event_name, tool_name, tool_input, session_id, cwd. Bash shows command and description. Edit/MultiEdit reads current content and computes a unified diff in sequential edit order; ambiguous/missing matches fail closed to the configured fallback. Write shows a diff or code for a new file. Other tools (including WebFetch) show tool-input JSON. Handup never edits the file itself.
 
@@ -42,9 +42,15 @@ For agent-initiated requests, the same install merges a user-scope stdio entry i
 
 ## Notice replies
 
-A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. Stop runs as a background `asyncRewake` waiter: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply. It exits 0 silently when no notice is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
+A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. Stop runs as a background `asyncRewake` waiter: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply (it also waits on [pending decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). It exits 0 silently when nothing of the session is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
 
-Opt in to have this Stop hook post Claude's final message as a notice at every turn end, before it waits: `handup config set integrations.claude.turn_notice true` (default false). A typed reply wakes Claude; OK or Dismiss does nothing. It skips empty messages and sessions already waiting on a pending approval or question. See [Agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md#claude-code).
+Opt in to have this Stop hook post Claude's final message as a notice at every turn end, before it waits: `handup config set integrations.claude.turn_notice true` (default false). A typed reply wakes Claude; OK or Dismiss does nothing. It skips empty messages and sessions already waiting on a pending approval or question; the hook then waits on that approval instead of exiting. See [Agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md#claude-code).
+
+## Decisions after the turn ends
+
+The same Stop hook also watches the approvals and questions of the session that are still pending when Claude's turn ends. When the human decides one, the hook exits 2 and prints `handup decision for "TITLE": DECISION_JSON` on stderr, one line per decided request, with the same decision JSON the MCP tools return. Claude wakes on it even when idle, so it can end its turn instead of polling. A request Claude cancelled itself wakes nothing, and the hook exits silently once nothing of the session is pending. Notice replies and decisions can arrive together. Claude enforces the hook's 86400-second timeout, so a request left undecided longer than a day is no longer watched.
+
+Under Claude Code, `handup mcp` knows when this hook is installed: `CLAUDE_CODE_SESSION_ID` is set and settings.json has the Stop hook `handup hook claude` with `"asyncRewake": true`. Then a pending result for a request of that session carries a `handup push active` note: end your turn, and do not call `wait_requests` or `check_request` for it. A `wait_requests` result whose pending ids all belong to that session says the same. Without the hook (for example MCP installed alone or through the plugin), the text stays client-neutral: keep the turn open and call `wait_requests` with every pending id until none remain.
 
 Sources: https://code.claude.com/docs/en/hooks#permissionrequest, https://code.claude.com/docs/en/hooks#userpromptsubmit, https://code.claude.com/docs/en/hooks#stop and https://code.claude.com/docs/en/mcp
 
@@ -262,7 +268,7 @@ pending. Reattach with the same id:
 
 Never create a second request because a wait timed out. Keep the agent turn
 alive while answers you need are pending unless your client pushes decisions
-(the omp extension marks watched ids with a `handup push active` note).
+(the omp extension and Claude Code's Stop hook mark watched ids with a `handup push active` note).
 
 ## 5. Gate execution on the decision
 
@@ -418,7 +424,8 @@ approves or denies it here, and handup still never sends mail.
 - An approval's `decision.fields` on an email request must be a complete draft
   `{to, cc, bcc, subject, body}` meeting the same rules; the API and CLI
   reject anything else with HTTP 400, so an approved edit is always sendable.
-- Attachments are shown as chips the human can open or download. `blob` is a
+- Attachments are shown as chips the human can open or download (an `.html`
+  attachment opens in a browser app like any other file). `blob` is a
   hash from `POST /v1/blobs`; the CLI and MCP also accept a local `path` and
   upload it for you. Without either, the chip shows the name only.
 - `in_reply_to` is the earlier message, shown collapsed under the body.
@@ -491,7 +498,7 @@ every other harness needs a hook you add yourself.
 | Harness | End-of-turn event | Final-text field | Can a later reply wake it? |
 | --- | --- | --- | --- |
 | omp | built in (`session_stop`) | handled by the extension | Yes, through the extension |
-| Claude Code | built in (`Stop`) | handled by `handup hook claude` | Yes, through the installed `asyncRewake` Stop hook |
+| Claude Code | built in (`Stop`) | handled by `handup hook claude` | Yes, through the installed `asyncRewake` Stop hook: notice replies and decisions on pending approvals or questions |
 | Codex | `Stop` (legacy: `notify`) | `last_assistant_message` (`last-assistant-message`) | No; only a synchronous Stop hook waiting within its timeout, or on the next prompt |
 | Cursor | `stop`, after `afterAgentResponse` | `afterAgentResponse` `text` | No; only a synchronous `stop` hook returning `followup_message` |
 | Gemini CLI | `AfterAgent` | `prompt_response` | No; only a synchronous hook, within its timeout |
@@ -552,8 +559,11 @@ summary cut at 16,000 characters) as a notice for the session, then waits for
 replies as it always does: a typed reply wakes Claude even when idle, OK or
 Dismiss does nothing ([notice replies](docs/public/agents/claude-code.md#notice-replies)). No
 notice is posted when the message is empty or the session is already waiting
-on a pending approval or question. Stop does not fire when you interrupt
-Claude. Rerunning `handup integrate claude` keeps working: it is the same hook.
+on a pending approval or question; the hook then waits on that approval and
+wakes Claude with your decision
+([decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). Stop does not
+fire when you interrupt Claude. Rerunning `handup integrate claude` keeps
+working: it is the same hook.
 
 **Notification hook.** To hear when Claude waits on you, post a notice from the
 `Notification` event. Its input adds `message`, an optional `title` and
@@ -828,7 +838,7 @@ Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command
 
 ## Turn end
 
-Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. The omp extension adds that trusted note only for ids it is actively watching, including pending ids in `wait_requests` results. End the turn for those ids: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Other pending ids still need waiting. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
+Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. Two clients add that note, and only for ids they are actually watching. The omp extension adds it as a trusted instruction, including for pending ids in `wait_requests` results: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Under Claude Code, `handup mcp` adds it to pending results for the session's own requests (and to `wait_requests` results whose pending ids all belong to it) when `CLAUDE_CODE_SESSION_ID` is set and the `handup hook claude` Stop hook with `asyncRewake` is installed: end the turn, and the hook wakes Claude with the decision ([details](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). Other pending ids still need waiting. Codex, Gemini CLI and opencode cannot be woken after their turn ends, so keep waiting in-turn there. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
 
 ## Desktop Run results
 
@@ -899,8 +909,13 @@ Tool cancellation stops waiting but preserves the pending request; use wait_requ
 
 Use `path` rather than `content` when the human should be able to open or
 download the file, including text files. Every stored-file preview has a compact
-`name · type · size` row above it with icon-only **Open** and **Download** actions
-(HTML has **Download** only). Inline content without a blob has no file actions.
+`name · type · size` row above it with icon-only **Open** and **Download** actions;
+HTML included (**Open** hands it to a browser; the preview itself stays
+sandboxed). Inline `content` of type text, markdown, code, diff, json and html
+(no stored file) gets the same row: handup opens or saves a temporary copy named
+from `name` (when it has an extension) or `title`, with a matching extension
+(`preview.md`, `<title>.html`, …), and the `o` shortcut opens it too. Command
+previews have no **Open**: opening a script with the system handler could run it.
 
 When handup's trial has ended or its license was revoked, tools that create a
 request return isError=true with `{"error":"license required: …","code":"license_required"}`.
@@ -1056,6 +1071,11 @@ Exit codes of blocking `ask --wait` and `wait`. Nonblocking `ask`, `status` and
 | 4 | error |
 | 5 | ran in the desktop app |
 | 6 | license required |
+| 7 | update needs a manual step |
+
+Exit 7 comes only from `handup update`: a newer release exists that handup
+does not install itself (package manager, Homebrew or the desktop app). Agents
+never run `handup update`; it replaces the binary and is the human's call.
 
 Exit 0 permits the reviewed action; it is not the command's own exit status.
 `dismissed` applies only to info notices (`--kind info`), which gate nothing.
@@ -1067,7 +1087,7 @@ See [the result contract](docs/public/agents/mcp.md#desktop-run-results).
 `examples/deploy-gate.sh` skips its own execution on exit 5 and returns the
 desktop command's `run_result.exit_code`, or 1 when no exit code is available.
 
-Capture JSON even when exit is nonzero so human feedback is not lost. Do not use `|| true` before the execution gate. Ask auto-starts the local daemon unless daemon.autostart is false; wait/status do not. CI needs a reachable local daemon and a human able to decide (CLI, desktop app, terminal inbox, or a paired phone/browser through direct/Tailscale remote access or a configured relay, which works with `remote.mode` off; see [remote access](docs/public/remote.md) and [relay](docs/public/relay.md)); unattended timeout is denial, not approval.
+Capture JSON even when exit is nonzero so human feedback is not lost. Do not use `|| true` before the execution gate. Ask auto-starts the local daemon unless daemon.autostart is false; wait/status do not. CI needs a reachable local daemon and a human able to decide (CLI, desktop app, terminal inbox, or a paired phone/browser through Tailscale, tunnel or direct remote access or a configured relay, which works with `remote.mode` off; see [remote access](docs/public/remote.md) and [relay](docs/public/relay.md)); unattended timeout is denial, not approval.
 
 Agent shell tools often kill commands after a default timeout (omp: 300s), long before a human decides. Run `handup ask --wait` and `handup wait <id>` with the tool's timeout disabled or raised (omp: `timeout: 0`), or ask without waiting and keep the request id. A killed waiter is not an answer: the request stays pending. Reattach with `handup wait <id>` or read it with `handup status <id> --json`, and never act until the decision is approved.
 
@@ -1225,6 +1245,9 @@ handup storage --json        # disk use by category, retention, last cleanup
 handup storage clean history --older-than 30d  # background cleanup; or files, --all
 handup license status        # trial days left or license; activate KEY | import FILE | deactivate
 handup remote tailscale      # enable Tailscale access; restart daemon if needed, print URL
+handup remote tunnel --quick  # free Cloudflare quick tunnel (needs cloudflared); URL changes on restart
+handup remote tunnel https://handup.example.com [--preview-url URL]  # your own tunnel; --yes skips the prompt
+handup remote direct         # internet access via your router + Let's Encrypt certificate, no Tailscale (--yes skips the prompt)
 handup remote off            # disable remote listener; keep devices paired
 handup pair --scope decide   # QR pairing; offers Tailscale setup on a terminal if access is off
 handup pair --relay          # uses the configured relay, even with remote.mode off
@@ -1242,6 +1265,8 @@ handup mute --agent A --for 1h  # silence a source's notifications (--session, -
 handup unmute <id>           # or --all
 handup report                # support page in the browser; --feature, --question, --print
 handup version --plain       # alias: handup v
+handup update               # newer release? script installs replace themselves; others print the command (exit 7)
+handup update --check --json # report only, never install
 handup config init           # --force overwrites existing config
 handup config show|path|edit|keys
 handup config show --effective  # every setting, marked file or default
@@ -1321,16 +1346,63 @@ It checks that the daemon reports the requested mode, then prints the URL and
 **Next: run handup pair**. If config and the running daemon already use
 Tailscale, it does not restart. handup never changes your Tailscale configuration.
 
+`handup remote tunnel` turns on [tunnel mode](docs/public/remote.md#tunnel-mode) for access
+from the internet without Tailscale. `handup remote tunnel <https-url>
+[--preview-url <https-url>]` takes your own tunnel's URL (a Cloudflare named
+tunnel, Tailscale Funnel, ngrok or a reverse proxy that forwards to
+`127.0.0.1:remote.port`, and the preview URL to `remote.preview_port`);
+`handup remote tunnel --quick` has the daemon start two Cloudflare quick
+tunnels with `cloudflared` instead, prints the `*.trycloudflare.com` URL once
+ready, and needs [`cloudflared`](docs/public/remote.md#install-cloudflared) installed
+(it refuses to switch while `cloudflared` is missing). It prints an internet-exposure
+warning and asks **[y/N]**; without a terminal, pass `--yes`. It sets
+`remote.mode: tunnel`, `remote.public_url`, `remote.tunnel.preview_url` and
+`remote.tunnel.quick`, clears `remote.bind`, sets `remote.tls.enabled: false`
+and restarts the daemon like the other modes. The quick URL changes on every
+daemon restart, so paired devices must pair again.
+`handup remote tailscale` clears `remote.public_url` when it switches from
+tunnel mode.
+
+`handup remote direct` turns on automatic [direct mode](docs/public/remote.md#automatic-setup):
+`https://<your public IP>` without Tailscale or a tunnel. It detects this
+computer's LAN address, gateway and stable global IPv6 address (if any), asks the
+router (NAT-PMP/PCP, else UPnP) for its internet address, and checks which
+public IPv4 address (and IPv6 network) an echo service sees. IPv4 through the
+router is preferred. When IPv4 cannot be reached (router offers no port opening,
+carrier-grade NAT, another router in front), it uses this computer's own IPv6
+address instead, at `https://[<IPv6>]`; it refuses, with a hint to use
+`handup remote tunnel --quick` or Tailscale, when neither works (IPv4 is still
+required; IPv6-only networks are not supported). It then shows the direct-mode
+warning and a Certificate Transparency notice (the certificate makes your IP
+address public) and asks **[y/N]**; without a terminal, pass `--yes`. It sets
+`remote.mode: direct`, `remote.direct.accept_risk`, `remote.direct.auto` and
+`remote.tls.enabled` to true, clears `remote.bind`, `remote.public_url`,
+`remote.tls.cert` and `remote.tls.key`, restarts the daemon, and waits up to 3
+minutes for the URL while printing the daemon's setup status. The daemon listens
+on `::` (IPv4 too; `0.0.0.0` where IPv6 is off). Over IPv4 it forwards router
+ports 443 and `remote.preview_port`; over IPv6 it asks the router to let them in
+(best effort: most home routers block incoming IPv6, so you may need to allow
+TCP 443 and `remote.preview_port` to this computer in the router's IPv6 firewall
+settings). It gets and renews a Let's Encrypt certificate for the address, and
+asks paired devices to pair again if the address changes. A computer with its
+own public IP, or using IPv6, needs `remote.port` 443. Only devices with IPv6 can
+reach an IPv6 address. A firewall on this computer (ufw, firewalld, Windows or
+macOS firewall) must allow TCP `remote.port` and `remote.preview_port`, or the
+certificate check fails; the command reminds you before asking for consent.
+`handup remote tailscale` clears `remote.tls.enabled` and `remote.direct.auto`
+when it switches from automatic direct mode.
+
 `handup remote off` sets the mode to `off` and applies it the same way; paired
-devices stay paired. On Windows, switching a running daemon asks you to quit
-it and run `handup serve` again.
+devices stay paired, and direct mode's router mappings are removed. On Windows,
+switching a running daemon asks you to quit it and run `handup serve` again.
 
 For non-relay pairing when remote access is off, `handup pair` on a terminal
 with Tailscale connected asks **Turn on remote access over Tailscale now? [Y/n]**.
 Enter or **y** enables access and continues pairing. With `--json`, no terminal,
 or a declined prompt, it exits with an error telling you to run
-`handup remote tailscale`. Without Tailscale, it explains how to set it up or
-use `handup pair --relay` with a configured relay.
+`handup remote tailscale`. Without Tailscale, it explains how to set it up and
+suggests `handup remote tunnel --quick` or `handup pair --relay` with a
+configured relay.
 
 If `remote.mode` is already `tailscale` and `remote.bind` is empty, a daemon
 started before Tailscale connects keeps serving locally and retries discovery
@@ -1344,6 +1416,15 @@ address (or `remote.bind`) and a TCP connection to `remote.port` (2-second
 timeout). Missing/disconnected Tailscale or "nothing answers" produces WARN
 with a fix and `handup remote tailscale`; this is not a phone reachability
 test. With mode `off` and Tailscale connected, it suggests enabling access.
+In tunnel mode the row is always WARN: it shows the tunnel URL (or says
+Cloudflare quick tunnel) and the internet-exposure warning. Every new pairing in
+tunnel or direct mode posts an info notice naming the device's IP and
+`handup devices revoke <id>`. In quick-tunnel mode the doctor also adds a
+`cloudflared` row (FAIL with install instructions when it is not found) and a
+`tunnel` row (WARN while the daemon has not published a tunnel URL). In
+automatic direct mode the `remote` row is WARN with the direct-mode warning,
+and a `direct` row shows the daemon's setup status: OK once the URL and
+certificate are ready, WARN with the reason (router, certificate) otherwise.
 See [Remote access](docs/public/remote.md) for setup and manual configuration.
 
 ## Agent integration
@@ -1395,6 +1476,7 @@ agent failed. `--client` and `--list` are rejected with `all` (exit 4). Bare
 | 4 | error |
 | 5 | ran in the desktop app |
 | 6 | license required |
+| 7 | `handup update` found a newer release that handup does not install itself (see [Update](docs/public/cli.md#update)) |
 
 The status codes apply to `ask`, `wait`, `status`, `show`, `approve`, `deny`,
 and `cancel`; `ls` returns 0 on success. `delete` returns 0 on complete success
@@ -1457,7 +1539,10 @@ immutable, SHA-256-addressed blobs. Directories use `files` previews; an
 rejected; a symlink given as the preview path itself is followed. `--command` adds a
 shell snapshot; submitting it does not execute it. The human can explicitly
 choose [Run in the desktop app](docs/public/desktop.md#run-a-command). `--git-diff [RANGE]`
-snapshots Git's unified diff. MIME is sniffed from bytes and extensions.
+snapshots Git's unified diff, named `git.diff`. MIME is sniffed from bytes and extensions.
+A stdin preview has no file name, so it is stored as `stdin.<ext>` (`stdin.md`,
+`stdin.diff`, `stdin.json`, `stdin.html`, `stdin.txt` for text and code); that
+name and extension decide the app the human's **Open** hands it to.
 
 Inline JSON-request previews over `previews.inline_max` (64 KiB) move into
 blobs. Limits: 512-byte title, 64 KiB summary/input, 64 previews, 32 choices,
@@ -1581,6 +1666,8 @@ handup config set requests.max_per_minute 120  # creation cap per source; 0 = of
 handup config set decisions.primary_side left  # Approve/Submit on the left
 handup config set keys.approve shift+y
 handup config set keys.help f1
+handup config set updates.check false        # no daily update check or notice
+handup config set updates.auto_install true  # daemon installs it when idle (install-script copies only)
 handup config get keys.approve
 ```
 
@@ -1969,6 +2056,37 @@ replies ignore fields a client does not know, so older clients keep working
 against a newer daemon, while request and decision input still rejects unknown
 fields. `handup demo` creates PNG/WAV/HTML/diff/bundle/JSON/command/PDF
 samples at runtime; video requires ffmpeg and is skipped when absent.
+
+## Update
+
+`handup update` reads the release feed, prints the version and its release
+notes, and installs it when this copy came from the install script or an
+unzipped release in a folder you can write. It checks the download against the
+release signature, keeps the old binary as a backup (restored if the new one
+fails to start), and restarts the daemon's user service. Then it prints the
+[steps to finish](docs/public/downloads.md#updates). `--check` only reports; `--json` prints
+`current`, `latest`, `update_available`, `install`, `action` (`installed`,
+`available`, `manual` or `up_to_date`), `notes`, `notes_url` and, when a manual
+step is needed, `command` and `download_url`.
+
+Copies that something else owns are never replaced. For Homebrew, a deb, rpm,
+pacman or Alpine package, or the CLI bundled with the desktop app, `handup
+update` prints the command or the download and exits **7**. It exits 0 when
+up to date or after installing, and 4 when the feed cannot be reached or the
+download fails verification.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `updates.check` | `true` | The daemon looks for a newer release once a day and posts one **update available** notice per version in the inbox |
+| `updates.auto_install` | `false` | The daemon also installs it, only for install-script copies and only when nothing is pending and no Run is active; if a request arrives during the download, the restart onto the new version waits until handup is idle again. Needs `updates.check` |
+| `updates.url` | built-in feed | A `releases.json` URL to read instead (self-hosting); downloads are still signature-checked |
+
+A failed automatic install posts one notice per failed version and retries
+once a day without another notice. `handup doctor` has an `update` row that
+shows the last check, an available version and the last failure (WARN), and
+`handup version` adds a line when a newer release is known. Neither contacts the
+network. The feed is `https://gethandup.dev/updates/releases.json`, with GitHub
+Releases as the fallback.
 
 ## Uninstall
 
@@ -2397,7 +2515,9 @@ The form is human input, and your payment API is the trust boundary.
 - **Deploys:** `environment` (select), `canary_percent` (text), `notify_channel` (boolean).
 
 Forms always wait for a human: [YOLO mode](docs/public/rules.md#yolo-mode) never
-auto-approves a request with `input.fields`.
+auto-approves a request with `input.fields`, and an `approve` or `deny` rule
+or [scoped allow](docs/public/rules.md#scoped-allow) skips it unless the rule's matcher
+names the request `kind`.
 
 ---
 
@@ -2617,7 +2737,7 @@ What each part does:
 | --- | --- |
 | Two `approve` options | The human picks the path; `decision.option` is `now` or `schedule` |
 | `textarea` field with `default` | The draft is editable in place; the edit returns as `fields.text` |
-| `risk: high` | High-risk alerting; [YOLO](docs/public/rules.md#yolo-mode) never approves it either, because it has a form and two approve options |
+| `risk: high` | High-risk alerting; [YOLO](docs/public/rules.md#yolo-mode) never approves it either, and neither does an `approve` rule without `kind` or a scoped allow, because it has a form and two approve options |
 | `timeout` + `on_timeout: deny` | After two hours the request expires with a denied decision (exit 2) |
 | `dedupe_key` from a content hash | Rerunning the agent on the same text returns the same pending request |
 
@@ -2676,8 +2796,8 @@ platform. No Rust toolchain or source build is required.
 
 On Windows x86-64 the desktop app is a beta: run
 `handup-desktop_<version>_amd64-setup.exe` (see
-[downloads](docs/public/downloads.md#windows); it is not code-signed, so SmartScreen asks
-you to confirm with **More info** → **Run anyway**). It installs per user,
+[downloads](docs/public/downloads.md#windows); it is not code-signed, so Windows warns on
+first run: see [Windows security warnings](docs/public/downloads.md#windows-security-warnings)). It installs per user,
 bundles `handup.exe` next to the app and starts the daemon on launch. Running
 commands from a request is not supported on Windows; the tray is untested
 there, and the daemon's desktop notifications have no action buttons.
@@ -2938,7 +3058,7 @@ and view-only devices show a read-only list. You can also use
 | `r` | Run / Run as admin (desktop app, eligible command requests) |
 | `u` | Undo the newest decision still waiting to be sent; press again for the one before |
 | `Enter` | On a question, submit once every question is answered (a question's only choice, such as OK, counts as answered, so an OK-or-reply question submits without typing); otherwise step into the first open question's answers (`↑`/`↓` or `j`/`k` move, `Space` or `Enter` chooses, `Tab` goes to the next field, `Esc` returns to the list). Enter never moves into a reply box: press `f`. On a notice, OK; otherwise like `o` |
-| `o` | Open the file on screen in its default app (in a file bundle, the file picked in the list) |
+| `o` | Open the file on screen in its default app (in a file bundle, the file picked in the list); an inline text, Markdown, code, diff, JSON or HTML preview opens as a temporary copy |
 | `[` / `]` | Previous / next file within a file bundle or multi-file diff; otherwise previous / next preview (also in History; wraps) |
 | `{` / `}` | Previous / next preview, even when the current preview has several files (also in History; wraps) |
 | `Ctrl+E` / `Ctrl+Y` | Scroll the request on screen down / up a line (also in History) |
@@ -2990,7 +3110,7 @@ summary with **OK** and **Dismiss** actions, which send no reply.
 `t` switches to an explicit light or dark theme. The **Settings** button in the
 header opens a dialog with collapsible **Appearance**, **Decisions**, **Sync**,
 **Read aloud**, [**Dictation**](docs/public/desktop.md#dictation), [**Storage**](docs/public/desktop.md#storage), [**License**](docs/public/license.md), **Test**, **Keyboard shortcuts**,
-[**Help & feedback**](docs/public/index.md#report-a-bug-or-request-a-feature), and **About** groups. **Appearance** sets the theme (System,
+[**Help & feedback**](docs/public/index.md#report-a-bug-or-request-a-feature), [**Updates**](docs/public/desktop.md#updates) and **About** groups. **Appearance** sets the theme (System,
 Light, Dark), color palette, density, and layout. **Decisions** holds the undo
 window, approve button side, **Swipe cards** on narrow screens (on by default),
 and the desktop-only **Focus on new requests** switch and **Show output after Run**.
@@ -3104,6 +3224,30 @@ is connected to. The daemon builds a harmless low-risk sample titled
 `handup-test`, and a 15-minute timeout. Approving or denying it performs no
 action. Use it to try previews, questions, notifications, and the decision flow.
 Remote clients need `decide` scope; view-only devices cannot send tests.
+
+## Updates
+
+**Settings → Updates** (desktop and Android apps, not the browser) shows the
+version, when it last checked, and the result, with **Update automatically**
+(on by default), **Check now** and a **Changelog** link. The app checks once a
+day. What it does with a new version depends on how it was installed:
+
+- AppImage and macOS: downloads and installs in the background, never while a
+  Run is in progress, then shows **Restart to update**.
+- Windows: downloads in the background; the installer runs when you press
+  **Restart to update** or quit the app.
+- `.deb` and `.rpm`, and any install with automatic updates off: shows
+  **Install vX.Y.Z**. The system asks you to authorize the install.
+- Builds that cannot update themselves say so; update them with the package
+  manager or installer they came from.
+
+A new version also shows one **Update available** line under the header, and
+after an update a **What's new** card with the release notes. A failed
+automatic update gives one notice per failed version; the error and attempt
+count stay in Settings. Updates are checked against the release signature
+before they install. `handup update` on a `handup` CLI bundled with the app
+tells you to update the app. See [updates](docs/public/downloads.md#updates) for the feed
+and manual steps.
 
 ## Read aloud
 
@@ -3305,7 +3449,7 @@ Each code works once and expires after 2 minutes; the dialog counts down and
 **New code** issues a fresh one. When a phone uses the code, the dialog shows
 "Paired: \<name\>". For direct/Tailscale pairing when remote access is off, the
 dialog shows **Remote access is off**, tells you to run
-`handup remote tailscale`, and links to [Remote access](docs/public/remote.md).
+`handup remote tailscale` (or `handup remote tunnel --quick` without Tailscale), and links to [Remote access](docs/public/remote.md).
 If the daemon started before Tailscale connected, the dialog instead reports
 that remote access is waiting for Tailscale. Local approvals still work;
 connect Tailscale, then request a new code once the listener binds automatically.
@@ -3350,7 +3494,11 @@ controls with one set of file actions, not a second file toolbar.
 
 HTML previews load from a separate `handup-preview:` origin inside a sandboxed
 iframe with no `allow-same-origin`. The origin's CSP blocks network access, and
-Tauri IPC is not exposed to it.
+Tauri IPC is not exposed to it. That applies to the inline rendering only:
+**Open** on an HTML file (a single HTML preview, an `.html` file in a bundle or
+an `.html` email attachment) hands it to your default browser like any other
+file. There it runs outside handup's sandbox as an ordinary local page, so open
+only HTML you trust.
 
 Web and `mailto:` links always open in your system browser or mail app, never
 inside the handup window.
@@ -3363,6 +3511,16 @@ a native save dialog for files or `.zip` bundles, starting in your Downloads
 folder. The dialog confirms overwrites rather than handup adding numbered ` (1)`
 names. Cancelling saves nothing and shows **Download cancelled**; a completed
 save shows **Saved to** followed by the full path.
+
+Previews sent inline (MCP `content` or API `inline`, with no stored file) of type
+text, Markdown, code, diff, JSON or HTML show the same **Open** and **Download**
+row. handup writes a temporary copy named from the preview's `name` or title with
+a matching extension (`preview.md`, `<title>.html`, …) and opens or saves that
+copy; the `o` key opens it too. Command previews have no **Open**, because
+opening a script with the system handler can run it. File previews made from
+stdin (`handup ask --preview TYPE:-`) are named `stdin.<ext>` (`stdin.md`,
+`stdin.json`, …) and the `--git-diff` preview is `git.diff`, so Open picks an
+app by extension.
 
 On Linux, audio and video play through GStreamer. If a clip says it could not
 be decoded, install `gst-plugins-good`, `gst-plugins-bad`, and `gst-libav`
@@ -3432,7 +3590,7 @@ agents; see the [quick start](docs/public/index.md#quick-start).
 | macOS Intel / Apple Silicon | Homebrew cask, tar.gz | Beta; not notarized. |
 | macOS desktop app (universal) | .dmg | Beta; not notarized; needs the CLI daemon installed too. |
 | Android | APK (sideload) | Beta companion app for the daemon on your computer. |
-| Windows x86-64 | zip | Beta; CLI and daemon, no background service. |
+| Windows x86-64 | PowerShell install script, zip | Beta; CLI and daemon, no background service. |
 | Windows desktop app, x86-64 | NSIS installer (.exe) | Beta; not code-signed; bundles the CLI daemon. |
 | Self-hosted relay, Linux x86-64 / ARM64 server | tar.gz (from v0.1.7) | Optional; see [Self-hosted relay](docs/public/downloads.md#self-hosted-relay). |
 
@@ -3448,7 +3606,7 @@ For glibc-based Linux distributions, such as Debian, Ubuntu, Fedora and Arch.
 Alpine uses musl; use the [Alpine APK package](docs/public/downloads.md#alpine) instead of this script.
 
 ```sh
-curl -fsSL https://github.com/gethandup/handup/releases/latest/download/install.sh | sh
+curl -fsSL https://gethandup.dev/install.sh | sh
 ```
 
 The script detects your OS and CPU (x86-64 or ARM64), downloads the matching
@@ -3463,6 +3621,22 @@ sudo and refuses to install if the checksum is missing or wrong.
 | --- | --- | --- |
 | `HANDUP_INSTALL_DIR` | `~/.local/bin` | Install directory (must be writable). |
 | `HANDUP_VERSION` | latest | Release tag to install, e.g. `v0.1.0`. |
+| `HANDUP_DESKTOP` | unset | `1` also installs the desktop app, same as `--desktop`. |
+| `HANDUP_RELEASES_URL` | `https://github.com/gethandup/handup/releases` | Release host. |
+
+`https://gethandup.dev/install.sh` redirects to the `install.sh` of the latest
+release; the script is the same file the release publishes.
+
+To also install the desktop app, pass `--desktop`:
+
+```sh
+curl -fsSL https://gethandup.dev/install.sh | sh -s -- --desktop
+```
+
+On x86-64 Linux this downloads `handup-desktop_<version>_amd64.AppImage`,
+verifies it against `checksums.txt` and installs it as
+`handup-desktop.AppImage` next to `handup` (it does not start it). Other CPUs
+have no desktop build, so the script installs the CLI and says so.
 
 ### Arch Linux
 
@@ -3520,7 +3694,7 @@ brew install --cask gethandup/tap/handup
 ```
 
 The install script above also works on macOS. Builds exist for Intel and Apple
-Silicon. The binary is not notarized: the cask removes the download quarantine
+Silicon. Add `--desktop` to also install the desktop app (below). The binary is not notarized: the cask removes the download quarantine
 flag for you.
 
 ### Desktop app
@@ -3534,6 +3708,11 @@ normally:
 xattr -dr com.apple.quarantine /Applications/handup.app
 ```
 
+`install.sh --desktop` does this for you: it verifies the `.dmg` against
+`checksums.txt`, copies **handup.app** to `/Applications` (or `~/Applications`
+when `/Applications` is not writable) and prints the `xattr` command, without
+opening the app.
+
 Install the CLI as well (above); daemon notification banners on macOS need the
 desktop app. See [desktop app on macOS](docs/public/desktop.md#macos).
 
@@ -3544,7 +3723,36 @@ Windows x86-64 is a beta. Each release has the desktop installer
 `handup_<version>_windows_amd64.zip`; check them against `checksums.txt` like
 the other downloads.
 
-Download those assets from the [Windows downloads page](https://gethandup.dev/downloads?platform=windows)
+### PowerShell install script
+
+In Windows PowerShell 5.1 or PowerShell 7:
+
+```powershell
+irm https://gethandup.dev/install.ps1 | iex
+```
+
+The script installs the CLI zip for your account only, with no administrator
+prompt: it downloads `handup_<version>_windows_amd64.zip`, verifies it against
+the release `checksums.txt` (SHA-256; also the release signature when minisign
+is on `PATH`), unblocks `handup.exe`, unpacks it and the `share` folder
+(the [web inbox](docs/public/web.md)) to `%LOCALAPPDATA%\Programs\handup` and adds that
+folder to your user `PATH`. Open a new terminal to pick up the `PATH`. When run
+interactively it asks whether to also install the desktop app; that runs
+`handup-desktop_<version>_amd64-setup.exe` after the same checksum check, so
+SmartScreen can still ask once (see [Windows security warnings](docs/public/downloads.md#windows-security-warnings)).
+Re-running it upgrades in place.
+
+Set variables before the command, for example
+`$env:HANDUP_VERSION = "v0.1.16"; irm https://gethandup.dev/install.ps1 | iex`:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HANDUP_INSTALL_DIR` | `%LOCALAPPDATA%\Programs\handup` | Install directory. |
+| `HANDUP_VERSION` | latest | Release tag to install, e.g. `v0.1.16`. |
+| `HANDUP_DESKTOP` | ask | `1` installs the desktop app without asking, `0` skips it. |
+| `HANDUP_RELEASES_URL` | `https://github.com/gethandup/handup/releases` | Release host. |
+
+Or download the assets yourself from the [Windows downloads page](https://gethandup.dev/downloads?platform=windows)
 or the [public release](https://github.com/gethandup/handup/releases/latest).
 Do not run `install.sh` in PowerShell, Git Bash, MSYS or Cygwin: that script is
 for Linux and macOS. Inside WSL, use the Linux instructions for your distribution.
@@ -3554,14 +3762,15 @@ for Linux and macOS. Inside WSL, use the Linux instructions for your distributio
 Run `handup-desktop_<version>_amd64-setup.exe`. It installs for your account
 only (no administrator prompt) to `%LOCALAPPDATA%\handup`, adds a Start menu
 entry and bundles `handup.exe` next to the app; the app starts the daemon on
-launch. The installer is not code-signed, so SmartScreen shows "Windows
-protected your PC" on first run: choose **More info**, then **Run anyway**.
+launch. The installer is not code-signed, so Windows warns before the first
+run; see [Windows security warnings](docs/public/downloads.md#windows-security-warnings).
 Uninstall from Settings › Apps. See [desktop app](docs/public/desktop.md) for what is
 not supported on Windows yet.
 
 ### CLI
 
-Unzip `handup_<version>_windows_amd64.zip`, put `handup.exe` on your `PATH`
+To install by hand instead of with the script above, unzip
+`handup_<version>_windows_amd64.zip`, put `handup.exe` on your `PATH`
 (or add `%LOCALAPPDATA%\handup` from the desktop install), keeping the `share`
 folder beside `handup.exe` (it holds the [web inbox](docs/public/web.md)), then start the
 daemon in its own terminal unless the desktop app is running:
@@ -3592,6 +3801,33 @@ falls back to `%USERPROFILE%`, so `handup setup`, `handup integrate` and
 `handup skill install` work in a plain Windows session. The omp extension also
 works on Windows: see [omp](docs/public/agents/omp.md#optional-native-bridge-extension).
 
+### Windows security warnings
+
+handup's Windows builds are not code-signed, so Windows treats them as coming
+from an unknown publisher. None of these steps need an administrator account.
+
+1. **Check the download first.** In PowerShell, in the download folder:
+
+   ```powershell
+   Get-FileHash .\handup-desktop_<version>_amd64-setup.exe -Algorithm SHA256
+   ```
+
+   The hash must match that file's line in the release's `checksums.txt`
+   (case does not matter). If it doesn't, delete the file and download it again.
+2. **SmartScreen** shows "Windows protected your PC" and "Unknown publisher"
+   when you open the installer: choose **More info**, then **Run anyway**. It
+   asks once per downloaded file.
+3. **CLI zip:** Windows marks files from a downloaded zip as coming from the
+   internet. If Windows blocks `handup.exe`, unblock the zip before extracting:
+   right-click it › **Properties** › **Unblock**, or run
+   `Unblock-File .\handup_<version>_windows_amd64.zip`.
+4. **Smart App Control** (Windows 11, Windows Security › App & browser control)
+   blocks unsigned apps outright, with no **Run anyway**. If it is **On**,
+   Windows will not run the Windows build; use handup inside
+   [WSL](docs/public/downloads.md#linux) with the Linux instructions instead.
+5. **Antivirus** may quarantine a new unsigned binary. Restore it from the
+   antivirus's quarantine only if its hash matches `checksums.txt`.
+
 ### Known issues in v0.1.10 and earlier
 
 These Windows bugs are fixed for the next release. Until you can upgrade:
@@ -3618,8 +3854,8 @@ These Windows bugs are fixed for the next release. Until you can upgrade:
 
 Download `handup-android_<version>_arm64.apk` on the phone, allow your browser
 to install unknown apps when Android asks, and open it. Pair it with
-`handup pair` on the computer. See [mobile](docs/public/mobile.md), which also links an
-[Obtainium](https://obtainium.imranr.dev) setup for automatic APK updates.
+`handup pair` on the computer. The app then updates itself; see
+[Updates](docs/public/downloads.md#updates) and [mobile](docs/public/mobile.md#install-android).
 
 ## Self-hosted relay
 
@@ -3631,7 +3867,7 @@ not this computer's. Each is a static (musl) build with the `handup-relay`
 binary, `LICENSE` and `THIRD_PARTY_NOTICES.md`; verify it like any other
 download (below). The website's downloads page lists them under **Self-hosted
 relay (Linux server)**. You need a relay only when a phone cannot reach your
-computer over Tailscale; see [relay setup](docs/public/relay.md#run-a-relay).
+computer over Tailscale or a [tunnel](docs/public/remote.md#tunnel-mode); see [relay setup](docs/public/relay.md#run-a-relay).
 
 ## Verify a download
 
@@ -3662,27 +3898,59 @@ handup doctor --json
 `handup skill install`; see [first-run setup](docs/public/cli.md#first-run-setup). See
 [agent setup](docs/public/agents/mcp.md) to configure one agent at a time.
 
-To decide from a phone, iPhone or another computer, pair it over Tailscale:
+To decide from a phone, iPhone or another computer, pair it over Tailscale
+(or a [tunnel](docs/public/remote.md#tunnel-mode)):
 see [remote access](docs/public/remote.md) for the Android app and
 [use handup in a browser](docs/public/web.md) for the web inbox (included from v0.1.2).
 
 ## Updates
 
-Every update is a new binary release; see the [changelog](https://github.com/gethandup/handup/releases).
+handup checks for a newer release once a day. Every update is a new binary
+release; see the [changelog](https://github.com/gethandup/handup/releases).
+Update files are verified against the release signatures before anything is
+installed. The check reads a small public file at gethandup.dev, which forwards
+to GitHub Releases (the app asks GitHub directly if gethandup.dev does not
+answer); it sends only the handup version.
 
-- Install script: re-run the same one-liner. It upgrades only when the release is
-  newer by SemVer precedence (a prerelease such as `v1.2.0-rc.1` is older than
-  `v1.2.0`), keeps the previous binary as `handup.backup.<date>` (newest three kept)
-  and restores it if the new binary fails to start.
-- Debian/Fedora/Alpine/Arch: install the newer package file the same way.
-- Desktop app: install the newer AppImage, package or `.dmg` over the old one;
-  on Windows, quit the app and run the newer installer.
-- Homebrew: `brew upgrade --cask handup`.
-- Android: install the newer APK over the old one, or let Obtainium do it.
+- Desktop app: **Settings → Updates**, on by default. Linux AppImage and macOS
+  installs download and install in the background, never during a Run, then
+  offer **Restart to update**. On Windows the installer runs when you press
+  **Restart to update** or quit the app. Linux `.deb` and `.rpm` installs, and
+  every install with automatic updates off, show **Install vX.Y.Z**; the system
+  asks you to authorize it. **Check now** looks immediately. To update by hand,
+  install the newer AppImage, package or `.dmg` over the old one; on Windows,
+  quit the app and run the newer installer.
+- Android app: **Settings → Updates**, on by default. The first time, Android
+  asks you to allow handup to install unknown apps; press **Allow installing
+  updates**. After that the app downloads the update and installs it once you
+  leave the app (the app restarts). To keep [Obtainium](https://obtainium.imranr.dev)
+  in charge instead, turn automatic updates off. You can also install the newer
+  APK by hand over the old one.
+- Command line, install script: run `handup update` (`--check` only reports,
+  `--json` prints JSON). It replaces itself, keeps the previous binary as
+  `handup.backup.<date>` (newest three kept), restores it if the new binary
+  fails to start, and restarts the daemon's user service. Re-running the
+  one-liner still works; it upgrades only when the release is newer by SemVer
+  precedence (a prerelease such as `v1.2.0-rc.1` is older than `v1.2.0`). To let
+  the daemon do it when idle, run `handup config set updates.auto_install true`.
+- Debian/Fedora/Alpine/Arch packages and Homebrew: `handup update` prints the
+  command (`sudo apt install ./<file>`, `brew upgrade --cask handup`, …) and
+  exits 7. Install the newer package file the same way, or run
+  `brew upgrade --cask handup`.
+- Windows CLI installed with `install.ps1`: run the `irm … | iex` command again;
+  it upgrades in place (and prints "Already up to date" when current).
+- The CLI bundled with the desktop app is updated with the app.
 - Self-hosted relay: replace the `handup-relay` binary with the newer archive's
   and restart the relay.
 
-After updating the binary:
+The daemon posts one "update available" notice in the inbox per version. A
+failed automatic update gives one notice per failed version; the details are in
+**Settings → Updates** and `handup doctor`. After an app update, a **What's
+new** card shows the release notes. Turn the daemon's check off with
+`handup config set updates.check false`; see [privacy](https://gethandup.dev/privacy).
+
+After updating the binary by hand (`handup update` already restarts the
+daemon's user service):
 
 1. Restart the daemon so it loads the new executable:
    `systemctl --user restart handup.service` on Linux, or
@@ -3712,7 +3980,9 @@ installer backups. Configuration and data are kept.
 Packages: `sudo pacman -R handup`, `sudo apt remove handup`, `sudo dnf remove handup`,
 `sudo apk del handup`, `brew uninstall --cask handup`. Run `handup service uninstall`
 first if you installed the user service. Windows: uninstall the desktop app from
-Settings › Apps, or delete the unzipped `handup.exe`.
+Settings › Apps. For the CLI, delete the folder `install.ps1` used
+(`%LOCALAPPDATA%\Programs\handup`, or `HANDUP_INSTALL_DIR`) and remove it from
+your user `PATH`, or delete the unzipped `handup.exe`.
 
 ## Source and documentation
 
@@ -3745,16 +4015,24 @@ earlier). [Download it](https://gethandup.dev/downloads), or on Linux (glibc) or
 install it from a terminal:
 
 ```sh
-curl -fsSL https://github.com/gethandup/handup/releases/latest/download/install.sh | sh
+curl -fsSL https://gethandup.dev/install.sh | sh
 handup setup
 ```
 
 The Linux archive requires glibc. On Alpine, use the
 [musl APK package](docs/public/downloads.md#alpine) instead of the install script.
 
-On Windows, download the [desktop EXE or CLI ZIP](docs/public/downloads.md#windows)
-instead of running the install script. The desktop app starts the daemon;
-for the CLI ZIP, run `handup serve` in its own terminal.
+On Windows, run the PowerShell installer (it never needs administrator
+rights), or download the [desktop EXE or CLI ZIP](docs/public/downloads.md#windows):
+
+```powershell
+irm https://gethandup.dev/install.ps1 | iex
+```
+
+The desktop app starts the daemon; with the CLI only, run `handup serve` in its
+own terminal. Add `--desktop` to the Linux and macOS script
+(`curl -fsSL https://gethandup.dev/install.sh | sh -s -- --desktop`) to install
+the desktop app too.
 
 On a Mac, `brew install --cask gethandup/tap/handup` works too. Packages and
 the desktop and Android apps are in [downloads](docs/public/downloads.md). You never need
@@ -4283,7 +4561,7 @@ Only SHA-256 token hashes are stored. List shows name, creation time, last use a
 
 ## HTTP contract
 
-Use the existing [remote listener](docs/public/remote.md) or loopback HTTP. Prefer Tailscale HTTPS; direct mode still requires TLS and explicit risk acceptance. Submit credentials are bearer tokens, not browser sessions. Host/Origin protections still apply.
+Use the existing [remote listener](docs/public/remote.md) or loopback HTTP. Prefer Tailscale HTTPS; behind a [tunnel](docs/public/remote.md#tunnel-mode) the tunnel provides HTTPS; direct mode still requires TLS and explicit risk acceptance. Submit credentials are bearer tokens, not browser sessions. Host/Origin protections still apply.
 
 | Allowed method/path | Access |
 | --- | --- |
@@ -4413,6 +4691,39 @@ handup license import ~/license       # a copy of <data dir>/license from anothe
 **Settings → License → Import license file** does the same. An imported license
 carries no key, so it is never rechecked online.
 
+## Certificate errors
+
+Releases after v0.1.13 trust the same certificate authorities as your system
+(the Windows certificate store, the macOS keychain or the system CA bundle on
+Linux) as well as a bundled list; v0.1.13 and earlier trust only the bundled
+list. If activation fails with a certificate error such as
+`invalid peer certificate: UnknownIssuer`, something between you and
+gethandup.dev is usually replacing its certificate: antivirus HTTPS or web
+scanning, a company proxy, a VPN, or a filtered network. Updating handup fixes
+this when that tool's certificate is trusted by your system.
+
+Activate once from another network (a phone hotspot works), or get the signed
+license with a tool that uses the same trust as your browser and import it.
+On Windows, in PowerShell (replace `YOUR-LICENSE-KEY` with your key):
+
+```powershell
+$r = Invoke-RestMethod -Method Post -Uri https://gethandup.dev/api/license -ContentType 'application/json' -Body (@{ key = 'YOUR-LICENSE-KEY' } | ConvertTo-Json)
+$r.license | Out-File -Encoding ascii "$env:USERPROFILE\handup-license.txt"
+handup license import "$env:USERPROFILE\handup-license.txt"
+```
+
+On macOS or Linux:
+
+```sh
+curl -fsS https://gethandup.dev/api/license -H 'content-type: application/json' \
+  -d '{"key":"YOUR-LICENSE-KEY"}' | jq -r .license > ~/handup-license.txt
+handup license import ~/handup-license.txt
+```
+
+This makes the same request handup makes and installs the same signed license.
+Imported licenses are never rechecked online. If neither works, email
+support@gethandup.dev and we will send you the license file.
+
 ## Trial
 
 The trial starts when the daemon first runs and is recorded in the data and state
@@ -4469,8 +4780,14 @@ Source: [docs/public/mobile.md](docs/public/mobile.md)
 The handup mobile app is a companion to the daemon on your computer, not a
 daemon of its own. For a direct connection, set up
 [Tailscale](docs/public/remote.md#tailscale-recommended) on both devices, then run
-`handup remote tailscale` on the computer. It is the recommended route; a
-configured [relay](docs/public/relay.md) also works with remote access off.
+`handup remote tailscale` on the computer. It is the recommended route. Without
+Tailscale, [tunnel mode](docs/public/remote.md#tunnel-mode) (`handup remote tunnel
+--quick`) reaches the computer over HTTPS, as does [automatic direct
+mode](remote.md#automatic-setup) (`handup remote direct`, which needs a router
+that opens ports, or an IPv6 address on the computer when your provider shares
+its IPv4 address; a phone on the home Wi-Fi also needs router NAT loopback over
+IPv4, and a phone needs IPv6 to reach an IPv6 address). A configured
+[relay](docs/public/relay.md) also works with remote access off.
 
 Android is a beta, sideloaded APK published with each handup release
 (`handup-android_<version>_arm64.apk`); there is no Play Store listing or
@@ -4496,11 +4813,24 @@ release. Verify it against the release checksums first if you can (see
 [downloads](docs/public/downloads.md#verify-a-download)). No Android SDK, Rust toolchain
 or application source is needed. The phone app then pairs with your computer.
 
-For automatic updates, install [Obtainium](https://obtainium.imranr.dev) and
-open [this link](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.handup.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fgethandup%2Fhandup%22%2C%22author%22%3A%22gethandup%22%2C%22name%22%3A%22handup%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Ehandup-android_%5C%22%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D)
+The app updates itself. **Settings → Updates** has **Update automatically**
+(on by default), **Check now** and the last result. The first update asks you
+to allow handup to install unknown apps (**Allow installing updates**, a
+one-time Android permission). The app then downloads each new release, checks
+its signature, and installs it once you leave the app; the app restarts. A new
+release also shows one **Update available** line, and after an update a
+**What's new** card with the release notes. If an update fails you get one
+notice per version; the details stay in **Settings → Updates**. Dev builds do
+not update.
+
+[Obtainium](https://obtainium.imranr.dev) still works. To let it handle
+updates, turn **Update automatically** off and open
+[this link](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.handup.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fgethandup%2Fhandup%22%2C%22author%22%3A%22gethandup%22%2C%22name%22%3A%22handup%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22%5Ehandup-android_%5C%22%2C%5C%22includePrereleases%5C%22%3Afalse%7D%22%7D)
 on the phone. Obtainium tracks the GitHub releases, installs only the
 `handup-android_` APK (not the Alpine Linux `.apk` packages in the same
-release), skips prereleases, and notifies you when a new version is out.
+release), skips prereleases, and notifies you when a new version is out. You
+can also install a newer APK by hand over the old one. See
+[updates](docs/public/downloads.md#updates).
 
 ## Pairing
 
@@ -4509,7 +4839,8 @@ release), skips prereleases, and notifies you when a new version is out.
 2. In the app, tap **Scan QR code** and point the camera at the QR code. Or
    paste the printed link (`http://100.x.y.z:7466/pair#code=…`) into
    **Pairing link** and tap **Pair with link**. If the phone can't run
-   Tailscale, use `handup pair --relay` instead: the app then talks to the daemon through
+   Tailscale, use `handup remote tunnel --quick` (see [tunnel mode](docs/public/remote.md#tunnel-mode))
+   or `handup pair --relay` instead; the relay makes the app talk to the daemon through
    your [end-to-end encrypted relay](docs/public/relay.md) (`…/pair#ch=…`).
 3. The code works once and expires after two minutes.
 
@@ -4517,7 +4848,8 @@ If remote access is off and Tailscale is connected, `handup pair` on a
 terminal asks **Turn on remote access over Tailscale now? [Y/n]**. Enter or
 **y** enables it and continues pairing. With `--json`, no terminal, or a
 declined prompt, run `handup remote tailscale` first. Without Tailscale, set
-it up or use a configured relay with `handup pair --relay`.
+it up, run `handup remote tunnel --quick`, or use a configured relay with
+`handup pair --relay`.
 
 If `handup pair` reports that remote access is waiting for Tailscale, connect
 Tailscale on the computer (`sudo tailscale up` on Linux, or open the Tailscale
@@ -4712,11 +5044,13 @@ read-only; deletion still needs **Can decide**.
   disabled (`allowBackup="false"`). On iOS the Keychain would be used through
   the `keyring` crate.
 - **TLS pinning.** When the pairing link carries a certificate fingerprint
-  (`fp=`, e.g. `direct` mode with its self-signed certificate), the app accepts
+  (`fp=`, e.g. manual `direct` mode with its self-signed certificate), the app accepts
   only a server certificate whose SHA-256 matches it. Without a fingerprint,
-  HTTPS URLs are checked against the public web roots. In `tailscale` mode the
+  HTTPS URLs, such as a tunnel's or automatic direct mode's Let's Encrypt
+  certificate, are checked against the public web roots. In `tailscale` mode the
   daemon listens on plain HTTP inside the tailnet, and WireGuard provides the
-  encryption.
+  encryption. In `tunnel` mode the daemon listens on plain HTTP on
+  `127.0.0.1` and the tunnel provides HTTPS.
 - **Relay pairing.** A relay link carries the daemon's Noise static public key
   (`pk=`) and the device's relay bearer credential (`dk=`). The app pins the
   key and runs `Noise_IK_25519_ChaChaPoly_SHA256` with the
@@ -5111,7 +5445,11 @@ open icon to hand it to another app. Each viewed file has **Open** and
 once; more than one file downloads as a single `.zip` that keeps the folder
 layout. On Android the `.zip` goes through the same save picker; the desktop
 app asks where to save, starting in your Downloads folder.
-HTML files only open in the sandboxed preview; download them instead.
+HTML files open in a browser app like any other file; inside handup they render
+only in the sandboxed preview. Inline text, Markdown, code, diff, JSON and HTML
+previews (no stored file) show the same **Open** and **Download** row and hand a
+temporary copy, named after the preview (`preview.md`, `<title>.html`, …), to
+another app or the save picker. Command previews have no **Open**.
 
 Image previews keep **Fit**, **−**, the percentage and **+** visible over the
 bottom-right of the image in narrow panes; no hover is needed. **Fit** fits the
@@ -5163,7 +5501,7 @@ Android 15's daily `dataSync` limit; reopening the app resumes queued work.
 ### Official app: licensed push gateway
 
 Install the official APK, install a [signed license](docs/public/license.md) on the computer,
-and pair the phone (Tailscale, direct, or relay). The default daemon backends
+and pair the phone (Tailscale, tunnel, direct, or relay). The default daemon backends
 are `[desktop, push]`; existing
 explicit lists must include `push` to use it. A trial alone is not enough, and
 you do not need your own Firebase project or service-account credentials.
@@ -5293,7 +5631,7 @@ the app discards the old ticket and verifies the new token. Computers paired
 through a [relay](docs/public/relay.md#push-notifications) also register the token at the
 relay, scoped to that pairing's channel; that path does not use gateway tickets.
 The daemon's licensed `push` and self-hosted `fcm` backends can reach relay-paired
-phones as well as direct/Tailscale phones; relay `push: wake` or `push: title`
+phones as well as direct/Tailscale/tunnel phones; relay `push: wake` or `push: title`
 wake-ups remain independent. Token refresh is synchronized while the app is
 running, and on the next launch after an Android background refresh; pairing
 the same computer again registers again. Registration retries when the daemon
@@ -5867,7 +6205,8 @@ For agent-specific remote approval workflows, see the product guides for [Claude
 | --- | --- | --- |
 | `off` | default | Unix socket plus the authenticated loopback API only |
 | `tailscale` | **recommended** | Binds the tailnet IP (`tailscale ip -4`). Only your tailnet can connect, and each device still needs a paired token |
-| `direct` | **not recommended** | Binds a LAN or public IP over TLS. Needs `remote.direct.accept_risk: true` |
+| `tunnel` | when Tailscale isn't an option | Serves plaintext on `127.0.0.1` only; a tunnel you run or a Cloudflare quick tunnel adds HTTPS and the public URL. Reachable from the internet, so it shows a warning |
+| `direct` | **not recommended** | Reaches handup from the internet over TLS. `handup remote direct` sets it up for you: it opens ports on your router and gets a free Let's Encrypt certificate for `https://<your public IP>`, or for this computer's IPv6 address when your provider shares its IPv4 address. Or bind a LAN/public IP yourself. Needs `remote.direct.accept_risk: true` |
 
 Phones that are not on your tailnet can use a self-hosted
 [end-to-end encrypted relay](docs/public/relay.md) instead (`remote.relay.url`, `handup
@@ -5951,7 +6290,7 @@ tailscale serve --bg --https=8443 http://100.x.y.z:7466   # you run this, not ha
 handup config set remote.public_url https://your-host.your-tailnet.ts.net:8443
 ```
 
-Never use `tailscale funnel` for handup: it publishes the listener to the internet.
+Don't point `tailscale funnel` at a `tailscale`-mode listener: it publishes it to the internet without handup's warning. To reach handup from the internet through Funnel on purpose, use [tunnel mode](docs/public/remote.md#your-own-tunnel).
 
 ### Troubleshooting
 
@@ -5986,10 +6325,11 @@ remote access back on. A configured relay still works with mode `off`.
   blocks it or the computer is already on your company's tailnet (Tailscale
   joins one tailnet at a time).
 
-In both cases, run the [end-to-end encrypted relay](docs/public/relay.md) on a small Linux
-server. It uses ordinary HTTPS, so it needs no VPN on the phone or computer,
-and it never sees previews, decisions or keys. handup does not offer a hosted
-relay yet; [tell us](https://gethandup.dev/support) if you need one.
+In both cases, use [tunnel mode](docs/public/remote.md#tunnel-mode) or run the
+[end-to-end encrypted relay](docs/public/relay.md) on a small Linux server. The relay
+uses ordinary HTTPS, so it needs no VPN on the phone or computer, and it never
+sees previews, decisions or keys. handup does not offer a hosted relay yet;
+[tell us](https://gethandup.dev/support) if you need one.
 
 ## Pairing
 
@@ -5997,7 +6337,7 @@ relay yet; [tell us](https://gethandup.dev/support) if you need one.
 the terminal. The desktop app shows the same code under **Pair a phone** (see
 [Desktop app](docs/public/desktop.md#pair-a-phone)); both use the local-only
 `POST /v1/pair`, which answers 409 while remote access is off and recommends
-`handup remote tailscale`.
+`handup remote tailscale` or `handup remote tunnel --quick`.
 
 While the daemon is waiting for Tailscale, non-relay pairing through the CLI,
 desktop dialog or `POST /v1/pair` returns HTTP 409 with:
@@ -6222,9 +6562,11 @@ Browser protections on the remote listener:
   origin. Every response carries `Content-Security-Policy: sandbox;
   default-src 'none'` and `X-Content-Type-Options: nosniff`. Anything other
   than passive images, audio, video, PDF, and plain text (for example HTML,
-  SVG, or XML) is sent with `Content-Disposition: attachment`. HTML previews
-  have **Download** only, never **Open**; for other non-passive types, the web
-  UI's Open action downloads the file instead of opening a tab.
+  SVG, or XML) is sent with `Content-Disposition: attachment`. In the web
+  inbox, **Open** on such a file, HTML included, downloads it instead of opening
+  a tab, so agent-supplied HTML never runs as the inbox origin; the inline
+  preview stays in the sandboxed frame. The desktop and Android apps hand the
+  file to a browser or other app.
   `GET /v1/blobs/{hash}/poster` (a JPEG frame of a video blob) is view scoped
   like the blob itself and carries the same headers.
 
@@ -6271,7 +6613,240 @@ and Settings → Dictation says **Not available in this browser**. Cloud speech
 providers and on-device models are only in the
 [desktop](docs/public/desktop.md#dictation) and [Android](docs/public/mobile.md#dictation) apps.
 
+## Tunnel mode
+
+Tunnel mode reaches handup from the internet without Tailscale or a VPN on the
+phone. The daemon serves the remote API and the preview listener in plaintext
+on `127.0.0.1` only, and a tunnel in front of it provides HTTPS. handup
+refuses a non-loopback `remote.bind` and `remote.tls.enabled: true` in this
+mode. Every device still needs a paired token, but the URL is reachable by
+anyone on the internet, so keep pairing codes private and prefer Tailscale
+when you can.
+
+The CLI prints this warning and asks **[y/N]**; without a terminal, pass
+`--yes`. The daemon prints it at every start, and `handup doctor` reports it
+as a WARN on the `remote` row:
+
+> Your tunnel URL reaches handup from the internet. Anyone who gets a paired device's token, or a pairing QR code within its 2 minutes, can approve what your agents do, including running commands on this computer. Keep pairing codes private, revoke lost devices with `handup devices revoke`, and prefer Tailscale when you can.
+
+Every new pairing in tunnel or direct mode also posts an info notice, **New
+device paired: NAME**, with the client IP and the `handup devices revoke ID`
+command. Check it, and revoke a device you don't recognize.
+
+### Quick tunnel (no account)
+
+```sh
+handup remote tunnel --quick
+```
+
+The daemon starts two `cloudflared tunnel --url` [Cloudflare quick
+tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+(one for the API and web UI, one for previews). They are free and need no
+Cloudflare account, only `cloudflared` (see [Install cloudflared](docs/public/remote.md#install-cloudflared)).
+The command sets `remote.mode: tunnel` and
+`remote.tunnel.quick: true`, restarts the daemon, and prints the
+`*.trycloudflare.com` URL once the tunnels are ready, after a few seconds.
+Until then `handup pair` returns HTTP 409 with "waiting for the Cloudflare
+quick tunnel".
+
+The URL changes on every daemon restart, so paired devices must pair again.
+If `cloudflared` exits, remote access stays down until the daemon restarts.
+Quick tunnels fit trying handup out; for something stable, use your own tunnel.
+
+#### Install cloudflared
+
+| System | Command |
+|---|---|
+| macOS | `brew install cloudflared` |
+| Linux | Your distribution's `cloudflared` package (Arch: `sudo pacman -S cloudflared`), or the [Cloudflare package repository](https://pkg.cloudflare.com/) for Debian, Ubuntu and RHEL |
+| Windows, other | A binary from [cloudflared releases](https://github.com/cloudflare/cloudflared/releases/latest) |
+
+Cloudflare's [downloads page](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+lists every package. The daemon looks for `cloudflared` on its `PATH`, then in
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/bin`, because a
+login service may start it with a shorter `PATH` than your shell.
+`handup remote tunnel --quick` refuses to switch while `cloudflared` is
+missing. In quick mode, `handup doctor` adds two rows: `cloudflared` (FAIL
+when it is not found) and `tunnel` (WARN while the daemon has no tunnel URL).
+
+### Your own tunnel
+
+```sh
+handup remote tunnel https://handup.example.com --preview-url https://preview.example.com
+```
+
+Start the tunnel yourself, then give handup its public URL. The command sets
+`remote.mode: tunnel`, `remote.public_url`, `remote.tunnel.preview_url` and
+`remote.tls.enabled: false`, clears `remote.bind`, and restarts the daemon.
+The URLs must be `https://` origins without a path.
+
+- Forward `public_url` to `127.0.0.1:<remote.port>` (default 7466).
+- Forward `--preview-url` to `127.0.0.1:<remote.preview_port>` (default 7467).
+  It must be a different origin from `public_url`. Without it, HTML and file
+  previews don't load on paired devices.
+
+Any tunnel that forwards HTTPS to a local port works: a Cloudflare named
+tunnel, Tailscale Funnel, ngrok, or a reverse proxy such as Caddy or nginx.
+A reverse proxy must append the client address to `X-Forwarded-For` so rate
+limits can tell clients apart; see [Rate limits](docs/public/remote.md#rate-limits).
+
+```yaml
+remote:
+  mode: tunnel
+  public_url: https://handup.example.com
+  tunnel: { preview_url: https://preview.example.com }   # or { quick: true } with no URLs
+```
+
+If you set these keys by hand, restart the daemon yourself. Switching back
+with `handup remote tailscale` clears `remote.public_url`; `handup remote
+off` turns the listener off and keeps devices paired.
+
+Paired devices keep their tokens. The pairing link and Host/Origin checks use
+the tunnel's URL; `GET /v1/ui-settings` reports it to local callers as
+`remote_url`, which stays `null` until the listener is up (and for paired
+devices).
+
 ## Direct mode (not recommended)
+
+Direct mode serves handup over TLS on an address the other device can reach,
+with no Tailscale or tunnel in between. Anyone who can reach that address and
+obtain a device token can approve what your agents do. At every start the
+daemon prints this warning, `handup doctor` reports it, and every UI shows it
+as a persistent red banner (`remote_warning` in `GET /v1/ui-settings`):
+
+> Anyone who can reach this port and obtain a device token can approve arbitrary actions your agents take, including running commands on this machine. Prefer `tailscale` mode. Never port-forward without TLS; use short token lifetimes and revoke unused devices.
+
+### Automatic setup
+
+```sh
+handup remote direct          # --yes skips the prompt
+```
+
+The command checks that the internet can reach this computer before it
+changes anything:
+
+1. Finds this computer's LAN address and default gateway, and its stable
+   global IPv6 address if it has one (a temporary privacy address is not used,
+   because it changes daily).
+2. Asks the router for its internet address and to open ports: NAT-PMP or PCP
+   first, then UPnP IGD.
+3. Asks an echo service which public IPv4 address the internet sees, and, if the
+   computer has an IPv6 address, which IPv6 network the internet sees it from.
+
+IPv4 through the router comes first. When IPv4 cannot be reached, the command
+uses this computer's own IPv6 address instead. That happens when the router
+answers none of the port-opening protocols (turn on UPnP or NAT-PMP in its
+settings and retry), when your provider shares one public address between
+customers (carrier-grade NAT), when the router sits behind another router, or
+when the router's address differs from the one the internet sees. IPv6 is used
+only if the internet sees the computer from the same IPv6 network as its
+address; if your provider rewrites IPv6 prefixes, or IPv6 does not reach the
+internet, the command says so and does not use it. The check is done by the
+command; the daemon does not run the echo itself.
+
+It refuses, with a hint to use `handup remote tunnel --quick` or
+[Tailscale](docs/public/remote.md#tailscale-recommended), when neither IPv4 nor IPv6 works. IPv4
+is still required: the computer's main network connection needs an IPv4 address
+and router, and IPv6-only networks are not supported.
+
+A computer that has a public address itself, and any computer using IPv6, needs
+`remote.port` set to `443` first (`handup config set remote.port 443`; binding a
+port below 1024 may need extra permission). IPv6 has no port translation, so the
+certificate check reaches port 443 directly.
+
+IPv6 limits: only devices that have IPv6 can open an `https://[<IPv6>]` address.
+Mobile data works on most carriers; Wi-Fi that is IPv4-only does not. Most home
+routers block incoming IPv6; see **Router firewall for IPv6** below.
+
+It then prints the direct-mode warning above, a reminder to let TCP
+`remote.port` and `remote.preview_port` through the computer's own firewall
+(`ufw: sudo ufw allow <port>/tcp`), and a Certificate Transparency
+notice, and asks **[y/N]**; without a terminal, pass `--yes`:
+
+> Every certificate is published in public Certificate Transparency logs, so anyone can see that this address serves HTTPS.
+
+Your public IP address therefore becomes publicly listed as an HTTPS server.
+Decline if that matters.
+
+After you accept, the command sets `remote.mode: direct`,
+`remote.direct.accept_risk: true`, `remote.direct.auto: true` and
+`remote.tls.enabled: true`, clears `remote.bind`, `remote.public_url`,
+`remote.tls.cert` and `remote.tls.key`, restarts the daemon like the other
+modes, and waits up to 3 minutes for the URL while printing the daemon's setup
+status (for example `getting a certificate for <ip>`). Then run
+`handup pair`; the link is `https://<public IP>/pair#code=…`
+(`https://[<IPv6>]/pair#code=…` over IPv6).
+
+What the daemon does while `remote.direct.auto` is on:
+
+- **Listens** on `::` at `remote.port` and `remote.preview_port`, which accepts
+  IPv4 and IPv6 connections. Where IPv6 is turned off on this computer it
+  listens on `0.0.0.0` instead. A firewall on this computer must allow both TCP
+  ports (see **Firewall** below).
+- **Opens router ports.** With IPv4, it maps external `443` to `remote.port`,
+  and `remote.preview_port` to itself. The leases last 1 hour and are renewed
+  every 5 minutes; they are removed when the daemon stops, and lapse by
+  themselves within the hour if it dies. With IPv6, it asks the router to let
+  TCP `443` and `remote.preview_port` in to this computer (PCP). That is best
+  effort: most home routers ignore it, see **Router firewall for IPv6** below.
+- **Gets a certificate** for the IP address from Let's Encrypt (its short-lived
+  profile, valid about 6 days) with the tls-alpn-01 challenge on port 443. No
+  account email is needed. It renews automatically at about half the
+  certificate's lifetime and swaps the new certificate in without a restart.
+  Certificate and account files live under `$XDG_STATE_HOME/handup/tls/acme/`
+  (`0600`). Pairing links carry no certificate fingerprint, because phones
+  and browsers trust the public CA.
+- **Publishes** `https://<public IP>` as the remote URL (`https://[<IPv6>]` for
+  an IPv6 address) and rechecks the address every 5 minutes. If IPv4 stops
+  working or comes back, it switches and posts the notice below.
+
+If your provider changes the public IP, the daemon gets a new certificate for
+it and posts an inbox notice, **Your public address changed**. Devices paired
+with the old address must pair again with `handup pair`.
+
+Failures (router stopped answering, port 443 not reachable, certificate
+refused) back off for up to an hour between tries and show as
+`direct mode is not working: …`. The message is `remote_status` in
+`GET /v1/ui-settings` (local callers only), and `handup doctor` shows it in
+a `direct` row: OK once ready, WARN otherwise.
+
+**Firewall.** A common cause of "the certificate authority could not
+reach https://<ip>:443" even though the router forwards correctly is a firewall on
+this computer (`ufw`, `firewalld`, Windows Defender Firewall, the macOS
+firewall) dropping the connection. Let in TCP `remote.port` and
+`remote.preview_port` (default 7466 and 7467), for example:
+
+```sh
+sudo ufw allow 7466/tcp && sudo ufw allow 7467/tcp
+```
+
+The router forwards external 443 to `remote.port`, so the firewall sees the
+connection on `remote.port`, not 443 (on a computer with its own public IP,
+IPv4 or IPv6, allow 443). The daemon retries by itself, up to an hour later; rerunning
+`handup remote direct` restarts it to retry at once.
+
+**Router firewall for IPv6.** Over IPv6 nothing is forwarded, so the certificate
+authority and your devices reach the computer only if the router lets the
+connection in. Most home routers block incoming IPv6 by default. If the
+certificate check fails with an IPv6 address, open the router's IPv6 firewall
+settings (often called IPv6 pinhole, port opening or "allow incoming") and allow
+TCP `443` and `remote.preview_port` (default 7467) to this computer's IPv6
+address. Use the stable address `handup remote direct` printed, not a
+temporary one.
+
+Phones on the same Wi-Fi reach an IPv4 address `https://<public IP>` only if
+the router supports NAT loopback (hairpinning). If pairing fails at home but
+works on mobile data, that is why. IPv6 addresses have no such problem.
+
+To turn it off, run `handup remote off`: the daemon restarts, stops listening
+and removes the router mappings; paired devices stay paired. `handup remote
+tailscale` also leaves automatic direct mode and clears `remote.tls.enabled`
+and `remote.direct.auto`.
+
+### Manual setup
+
+Use this for a LAN address, or a public address with your own certificate.
+handup opens nothing on your router.
 
 ```yaml
 remote:
@@ -6285,11 +6860,9 @@ The daemon refuses to start in direct mode without `accept_risk: true` and TLS,
 and it refuses plaintext listeners outside loopback and the tailnet. When `tls.cert` and
 `tls.key` are empty, handup generates a self-signed certificate under the state
 directory, reuses it across restarts, and pins its fingerprint in the pairing
-QR code. At every start the daemon prints this warning, `handup doctor` reports
-it, and every UI shows it as a persistent red banner (`remote_warning` in
-`GET /v1/ui-settings`):
-
-> Anyone who can reach this port and obtain a device token can approve arbitrary actions your agents take, including running commands on this machine. Prefer `tailscale` mode. Never port-forward without TLS; use short token lifetimes and revoke unused devices.
+QR code. `remote.bind` is required here; with `remote.direct.auto` it must be
+empty (the daemon listens on `::`, which also accepts IPv4, or on `0.0.0.0` where
+IPv6 is turned off).
 
 ### Rate limits
 
@@ -6297,6 +6870,10 @@ In every remote mode, and per peer IP:
 
 - 5 pairing exchanges per minute. Every attempt counts, even before its body arrives.
 - 10 failed authentications per minute. After that, requests get HTTP 429 until the window passes.
+
+In tunnel mode the TCP peer is the tunnel on loopback, so handup charges the
+client IP from the rightmost `X-Forwarded-For` entry, the one your tunnel
+appended. Earlier entries a client supplied are ignored.
 
 ## Notification backends
 
@@ -6385,16 +6962,20 @@ removed; loading them reports a migration hint.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `remote.mode` | `off` | `off`, `tailscale`, or `direct`; `handup remote tailscale` / `off` applies the change, or set manually and restart |
-| `remote.bind` | empty | Listener IP; tailscale discovers it when empty |
+| `remote.mode` | `off` | `off`, `tailscale`, `tunnel`, or `direct`; `handup remote tailscale` / `tunnel` / `direct` / `off` applies the change, or set manually and restart |
+| `remote.bind` | empty | Listener IP; tailscale discovers it when empty; tunnel uses `127.0.0.1` when empty and accepts only loopback; direct requires it unless `remote.direct.auto` (then empty: it listens on `::`, which also takes IPv4) |
 | `remote.port` | `7466` | API and web UI |
 | `remote.preview_port` | `7467` | Separate preview origin |
-| `remote.public_url` | empty | Externally visible origin for pairing links and Host checks |
+| `remote.public_url` | empty | Externally visible origin for pairing links and Host checks; required in tunnel mode unless `remote.tunnel.quick` |
 | `remote.web_dir` | empty (automatic discovery) | Built web inbox directory; see [lookup order](docs/public/remote.md#web-ui) |
 | `remote.web_origin` | empty | Extra trusted browser origin |
-| `remote.tls.enabled` | `false` | TLS on the remote listener (required for direct) |
-| `remote.tls.cert`, `remote.tls.key` | empty | Your PEM cert and key; empty generates a self-signed pair |
+| `remote.tls.enabled` | `false` | TLS on the remote listener (required for direct, refused in tunnel) |
+| `remote.tls.cert`, `remote.tls.key` | empty | Your PEM cert and key; empty generates a self-signed pair (with `remote.direct.auto`, must be empty: Let's Encrypt supplies the certificate) |
 | `remote.direct.accept_risk` | `false` | Required for direct mode |
+| `remote.direct.auto` | `false` | Direct mode: the daemon opens router ports and serves a Let's Encrypt certificate for your public IPv4 address, or this computer's IPv6 address when IPv4 cannot be reached (IPv6 needs `remote.port` 443); set by `handup remote direct`. Needs empty `remote.bind`, `remote.public_url`, `remote.tls.cert` and `remote.tls.key`. Listens on `::` (IPv4 too), or `0.0.0.0` where IPv6 is off |
+| `remote.direct.acme_directory` | empty | With `remote.direct.auto`: ACME directory URL; empty uses Let's Encrypt production. Must be `https://` |
+| `remote.tunnel.quick` | `false` | Tunnel mode: the daemon runs Cloudflare quick tunnels with `cloudflared`; `remote.public_url` and `remote.tunnel.preview_url` must be empty |
+| `remote.tunnel.preview_url` | empty | Tunnel mode: https origin that forwards to `remote.preview_port`; without it HTML and file previews don't load |
 
 Every `remote.*` key (relay included) applies only after a daemon restart;
 `handup remote tailscale` and `handup remote off` handle this for mode changes
@@ -6433,6 +7014,8 @@ rules:
 Older versions kept rules in a separate `rules.yaml` beside the config. On start, if that file exists and the config has no `rules:` key, the daemon moves its rules into `rules:` and renames the old file to `rules.yaml.migrated` (logged). If the config already has `rules:` (even `[]`), the legacy file is not read and is ignored with a warning.
 
 Rules are evaluated top to bottom; the **first matching rule wins**, including `ask`. All fields in a matcher must match. Supported fields are `agent`, `kind`, `command` (Rust regex), `cwd` and `repo` (globs, with `~` expanded using the daemon's HOME), `tool`, `risk`, and `session`. Missing source fields do not match. `command` comes from command previews (shell or joined argv, outer whitespace trimmed); `tool` comes from the request's optional `tool` field, or `input.tool`/`input.tool_name`. Actions are `approve`, `deny`, `ask`, and `dismiss`. Optional `risk` overrides request risk; optional `feedback` is valid only for deny. `ask` leaves the request pending and only adjusts risk.
+
+An `approve` or `deny` rule never answers a request that only a person can answer unless its matcher names the request's `kind`: questions (`kind: question`), forms (`input.fields`), free-text answers (`input.allow_free_text`), a feedback policy (`input.feedback: required_on_deny`), and requests with several (or no) approve options. Such requests skip the rule and continue to the next one, so a broad rule such as `match: {agent: omp}` (or a project or session scoped allow) still asks you a question the agent sent. To auto-answer some of them on purpose, name the kind and narrow it further, for example by risk or by a `tool` tag the sender sets: `match: {agent: my-bot, kind: question, risk: low}` picks the first approve option of that bot's low-risk questions, while its medium and high-risk ones still reach you. An `ask` rule still matches them, so it can raise their risk.
 
 Info notices (`kind: info`) are matched only by `dismiss` rules, and `dismiss` rules match only info notices: an `approve`, `deny` or `ask` rule never touches a notice, and a `dismiss` rule never touches anything else. A `dismiss` rule whose matcher sets `kind` to anything but `info` is a config error. A matching notice is recorded as `status: dismissed` (option `dismiss`) with `decided_by: rule` and `rule_id`, and sends no notification. Use it to silence a sender of unwanted notices:
 
@@ -6619,6 +7202,14 @@ always cycle preview tabs. The built-in keys work in Inbox and read-only
 History, without taking brackets typed in fields; the buttons work on touch
 screens too. See [desktop keys](docs/public/desktop.md#keys).
 
+Every file preview has **Open** and **Download**. In a browser, **Open** shows
+images, audio, video, PDF and plain text in a new tab; HTML and other types the
+daemon serves as an attachment are downloaded instead, so agent HTML never runs
+as the inbox page (it still renders in the sandboxed preview frame). Inline text,
+Markdown, code, diff, JSON and HTML previews get the same row and download a copy
+named after the preview (`preview.md`, `<title>.html`, …). See
+[web UI security](docs/public/remote.md#web-ui).
+
 Unread automatic decisions open through **N auto-handled · View** above the
 list, with **← Inbox** and **Mark read**, not an Auto-handled tab. Marking read
 syncs across every device connected to the same daemon and survives daemon
@@ -6648,8 +7239,10 @@ There is no native iPhone app. On an iPhone, use the web inbox in Safari.
 | Where the browser is | Setup | Notes |
 | --- | --- | --- |
 | Phone, iPhone or another computer, anywhere | [Tailscale](docs/public/web.md#tailscale-recommended) | **Recommended.** Only your own devices can connect |
+| Phone, iPhone or another computer, anywhere, without Tailscale | [Tunnel mode](docs/public/web.md#through-a-tunnel) | Reachable from the internet through an HTTPS tunnel; shows a warning |
 | The computer that runs handup | [Desktop app](docs/public/web.md#on-the-same-computer) | A browser here needs Tailscale or a self-signed certificate |
 | Another device on the same network, without Tailscale | [Direct mode](docs/public/web.md#on-your-network-without-tailscale) | **Not recommended.** Self-signed TLS and a permanent risk banner |
+| Phone or computer anywhere, without Tailscale or a tunnel | [Automatic direct mode](docs/public/web.md#from-the-internet-without-tailscale-or-a-tunnel) | **Not recommended.** Your router forwards ports to handup (or, over IPv6, must let them in); Let's Encrypt certificate for your public IP; works behind carrier-grade NAT only through IPv6 |
 | Anywhere, through the [relay](docs/public/relay.md) | Not supported | Relay pairing links pair only in the Android app |
 
 Every setup uses two ports on the computer: `remote.port` (default 7466) for
@@ -6710,7 +7303,35 @@ Traffic between tailnet devices is encrypted by WireGuard, so the address uses
 plain `http://`. Use the IP address from the pairing link: handup refuses other
 host names, such as your MagicDNS name, with `host not allowed`. For an HTTPS
 name, run `tailscale serve` yourself and set `remote.public_url`; see
-[Tailscale](docs/public/remote.md#tailscale-recommended). Never use `tailscale funnel`.
+[Tailscale](docs/public/remote.md#tailscale-recommended). To publish handup to the internet
+on purpose, use [tunnel mode](docs/public/web.md#through-a-tunnel) instead of `tailscale funnel`.
+
+## Through a tunnel
+
+Tunnel mode serves handup on `127.0.0.1` and lets an HTTPS tunnel carry it
+to the internet, so a browser anywhere needs no Tailscale. Anyone who gets a
+pairing link within its 2 minutes, or a paired device's token, can approve
+what your agents do, so keep pairing links private. handup prints a warning
+and asks for a yes.
+
+1. Turn on remote access, with a free Cloudflare quick tunnel (needs
+   [`cloudflared`](docs/public/remote.md#install-cloudflared)
+   installed, no account) or with a tunnel you run:
+
+   ```sh
+   handup remote tunnel --quick
+   handup remote tunnel https://handup.example.com --preview-url https://preview.example.com
+   ```
+
+   The tunnel must forward the first URL to `127.0.0.1:7466` and the preview
+   URL to `127.0.0.1:7467`. Without `--preview-url`, HTML and file previews
+   don't load. A reverse proxy must append `X-Forwarded-For`.
+2. Run `handup pair` and open the printed `https://…/pair#code=…` link in the
+   browser, or scan its QR code, then press **Pair**.
+
+A quick tunnel's address changes whenever the daemon restarts, so pair the
+browser again afterwards. See [tunnel mode](docs/public/remote.md#tunnel-mode) for
+details. When you finish, `handup remote off` stops serving it.
 
 ## On the same computer
 
@@ -6739,12 +7360,47 @@ browser on the same computer anyway:
   fingerprint as described in [direct mode](docs/public/web.md#on-your-network-without-tailscale),
   accept the browser's warning, and press **Pair**.
 
+## From the internet without Tailscale or a tunnel
+
+`handup remote direct` makes handup reachable at `https://<your public IP>`
+through your router, with a free Let's Encrypt certificate, so a browser
+trusts it with no certificate warning:
+
+```sh
+handup remote direct
+handup pair
+```
+
+The command checks your router (NAT-PMP, PCP or UPnP) and public IPv4 address.
+If IPv4 cannot work (carrier-grade NAT, a second router, a router without port
+opening) and the computer has its own IPv6 address that the internet can see, it
+uses that instead, at `https://[<IPv6>]`; otherwise it refuses with a hint. It
+shows the risk warning and a notice
+that Let's Encrypt publishes the certificate in Certificate Transparency logs,
+so your IP address becomes publicly listed as an HTTPS server, then asks
+**[y/N]** (`--yes` skips). Over IPv4 the daemon forwards router ports 443 and 7467
+and renews the certificate and the port leases on its own. Over IPv6 nothing is
+forwarded: the daemon asks the router to let the ports in, and most home routers
+ignore that, so allow TCP 443 and 7467 to this computer in the router's IPv6
+firewall settings. IPv6 needs `remote.port` set to 443, and only browsers with
+IPv6 can open the address. Anyone on the internet
+can reach the page, so keep pairing codes private; a device still needs a
+paired token. If your provider changes your public IP, the inbox shows **Your
+public address changed** and browsers must pair again. Over IPv4, a browser on the home
+Wi-Fi needs router NAT loopback; if the link fails there, try mobile data. If
+the computer runs a firewall (ufw, firewalld, Windows or macOS firewall), let in
+TCP ports 7466 and 7467 first (`sudo ufw allow 7466/tcp && sudo ufw allow 7467/tcp`),
+or the certificate check fails.
+`handup remote off` turns it off and removes the router mappings. See
+[Direct mode](docs/public/remote.md#automatic-setup) for details.
+
 ## On your network without Tailscale
 
-Direct mode listens on a network address over TLS. Anyone who can reach the
-port and gets a device token can approve what your agents do, including
-running commands on your computer. Prefer [Tailscale](docs/public/web.md#tailscale-recommended).
-Never forward this port from your router to the internet.
+Manual direct mode listens on a network address over TLS with a self-signed
+certificate. Anyone who can reach the port and gets a device token can approve
+what your agents do, including running commands on your computer. Prefer
+[Tailscale](docs/public/web.md#tailscale-recommended). Do not forward this port from your router
+yourself; for internet access use the automatic setup above.
 
 1. Find the computer's network address (for example `192.168.1.20`) and set
    these keys in this order. handup rejects `remote.mode direct` before
@@ -6802,8 +7458,11 @@ paired. See [Managing devices](docs/public/remote.md#managing-devices).
 | `handup web UI files are missing` (HTTP 503) | Reinstall handup v0.1.2 or later, or set `remote.web_dir` to your installed web inbox files |
 | `host not allowed` | Open the address from the pairing link, or set `remote.public_url` for your own host name |
 | **Device not paired** | Run `handup pair` again: each link works once, for 2 minutes |
-| The page does not load | Run `handup doctor` on the computer: the `remote` row warns if Tailscale is missing/disconnected or nothing answers on the tailnet port. Check Tailscale on both devices (`tailscale status`); in direct mode, check the firewall allows ports 7466 and 7467 |
-| `handup pair` answers that remote access is off | Run `handup remote tailscale`, then `handup pair` |
+| The page does not load | Run `handup doctor` on the computer: the `remote` row warns if Tailscale is missing/disconnected or nothing answers on the tailnet port. Check Tailscale on both devices (`tailscale status`); in direct mode, check the firewall allows ports 7466 and 7467 (automatic direct mode: its `direct` row shows what is stuck; on the home Wi-Fi it needs router NAT loopback, so try mobile data); in tunnel mode, check the tunnel is running and forwards to `127.0.0.1:7466` |
+| `handup pair` answers that remote access is off | Run `handup remote tailscale` (or `handup remote tunnel --quick` without Tailscale), then `handup pair` |
+| `handup pair` says it is waiting for the Cloudflare quick tunnel | The daemon is still starting `cloudflared`; retry in a few seconds. If it never comes up, run `handup doctor`: its `cloudflared` row fails when the program is not found (see [Install cloudflared](docs/public/remote.md#install-cloudflared)), and its `tunnel` row warns while the daemon has no tunnel URL. Then check the daemon log |
+| A quick tunnel's link stopped working after a restart | The address changes on every daemon restart; run `handup pair` and pair the browser again |
+| HTML and file previews don't load through a tunnel | Add `--preview-url` for a tunnel that forwards to `127.0.0.1:7467` |
 | `handup pair` says remote access is waiting for Tailscale | Connect Tailscale on the computer (`sudo tailscale up` on Linux, or open the Tailscale app elsewhere), then retry pairing. With Tailscale mode enabled and no `remote.bind`, the daemon keeps serving locally and binds the remote listener automatically; no handup restart is needed |
 
 ---

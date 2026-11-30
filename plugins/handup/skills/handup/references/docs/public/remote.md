@@ -10,7 +10,8 @@ For agent-specific remote approval workflows, see the product guides for [Claude
 | --- | --- | --- |
 | `off` | default | Unix socket plus the authenticated loopback API only |
 | `tailscale` | **recommended** | Binds the tailnet IP (`tailscale ip -4`). Only your tailnet can connect, and each device still needs a paired token |
-| `direct` | **not recommended** | Binds a LAN or public IP over TLS. Needs `remote.direct.accept_risk: true` |
+| `tunnel` | when Tailscale isn't an option | Serves plaintext on `127.0.0.1` only; a tunnel you run or a Cloudflare quick tunnel adds HTTPS and the public URL. Reachable from the internet, so it shows a warning |
+| `direct` | **not recommended** | Reaches handup from the internet over TLS. `handup remote direct` sets it up for you: it opens ports on your router and gets a free Let's Encrypt certificate for `https://<your public IP>`, or for this computer's IPv6 address when your provider shares its IPv4 address. Or bind a LAN/public IP yourself. Needs `remote.direct.accept_risk: true` |
 
 Phones that are not on your tailnet can use a self-hosted
 [end-to-end encrypted relay](relay.md) instead (`remote.relay.url`, `handup
@@ -94,7 +95,7 @@ tailscale serve --bg --https=8443 http://100.x.y.z:7466   # you run this, not ha
 handup config set remote.public_url https://your-host.your-tailnet.ts.net:8443
 ```
 
-Never use `tailscale funnel` for handup: it publishes the listener to the internet.
+Don't point `tailscale funnel` at a `tailscale`-mode listener: it publishes it to the internet without handup's warning. To reach handup from the internet through Funnel on purpose, use [tunnel mode](#your-own-tunnel).
 
 ### Troubleshooting
 
@@ -129,10 +130,11 @@ remote access back on. A configured relay still works with mode `off`.
   blocks it or the computer is already on your company's tailnet (Tailscale
   joins one tailnet at a time).
 
-In both cases, run the [end-to-end encrypted relay](relay.md) on a small Linux
-server. It uses ordinary HTTPS, so it needs no VPN on the phone or computer,
-and it never sees previews, decisions or keys. handup does not offer a hosted
-relay yet; [tell us](https://gethandup.dev/support) if you need one.
+In both cases, use [tunnel mode](#tunnel-mode) or run the
+[end-to-end encrypted relay](relay.md) on a small Linux server. The relay
+uses ordinary HTTPS, so it needs no VPN on the phone or computer, and it never
+sees previews, decisions or keys. handup does not offer a hosted relay yet;
+[tell us](https://gethandup.dev/support) if you need one.
 
 ## Pairing
 
@@ -140,7 +142,7 @@ relay yet; [tell us](https://gethandup.dev/support) if you need one.
 the terminal. The desktop app shows the same code under **Pair a phone** (see
 [Desktop app](desktop.md#pair-a-phone)); both use the local-only
 `POST /v1/pair`, which answers 409 while remote access is off and recommends
-`handup remote tailscale`.
+`handup remote tailscale` or `handup remote tunnel --quick`.
 
 While the daemon is waiting for Tailscale, non-relay pairing through the CLI,
 desktop dialog or `POST /v1/pair` returns HTTP 409 with:
@@ -365,9 +367,11 @@ Browser protections on the remote listener:
   origin. Every response carries `Content-Security-Policy: sandbox;
   default-src 'none'` and `X-Content-Type-Options: nosniff`. Anything other
   than passive images, audio, video, PDF, and plain text (for example HTML,
-  SVG, or XML) is sent with `Content-Disposition: attachment`. HTML previews
-  have **Download** only, never **Open**; for other non-passive types, the web
-  UI's Open action downloads the file instead of opening a tab.
+  SVG, or XML) is sent with `Content-Disposition: attachment`. In the web
+  inbox, **Open** on such a file, HTML included, downloads it instead of opening
+  a tab, so agent-supplied HTML never runs as the inbox origin; the inline
+  preview stays in the sandboxed frame. The desktop and Android apps hand the
+  file to a browser or other app.
   `GET /v1/blobs/{hash}/poster` (a JPEG frame of a video blob) is view scoped
   like the blob itself and carries the same headers.
 
@@ -414,7 +418,240 @@ and Settings → Dictation says **Not available in this browser**. Cloud speech
 providers and on-device models are only in the
 [desktop](desktop.md#dictation) and [Android](mobile.md#dictation) apps.
 
+## Tunnel mode
+
+Tunnel mode reaches handup from the internet without Tailscale or a VPN on the
+phone. The daemon serves the remote API and the preview listener in plaintext
+on `127.0.0.1` only, and a tunnel in front of it provides HTTPS. handup
+refuses a non-loopback `remote.bind` and `remote.tls.enabled: true` in this
+mode. Every device still needs a paired token, but the URL is reachable by
+anyone on the internet, so keep pairing codes private and prefer Tailscale
+when you can.
+
+The CLI prints this warning and asks **[y/N]**; without a terminal, pass
+`--yes`. The daemon prints it at every start, and `handup doctor` reports it
+as a WARN on the `remote` row:
+
+> Your tunnel URL reaches handup from the internet. Anyone who gets a paired device's token, or a pairing QR code within its 2 minutes, can approve what your agents do, including running commands on this computer. Keep pairing codes private, revoke lost devices with `handup devices revoke`, and prefer Tailscale when you can.
+
+Every new pairing in tunnel or direct mode also posts an info notice, **New
+device paired: NAME**, with the client IP and the `handup devices revoke ID`
+command. Check it, and revoke a device you don't recognize.
+
+### Quick tunnel (no account)
+
+```sh
+handup remote tunnel --quick
+```
+
+The daemon starts two `cloudflared tunnel --url` [Cloudflare quick
+tunnels](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+(one for the API and web UI, one for previews). They are free and need no
+Cloudflare account, only `cloudflared` (see [Install cloudflared](#install-cloudflared)).
+The command sets `remote.mode: tunnel` and
+`remote.tunnel.quick: true`, restarts the daemon, and prints the
+`*.trycloudflare.com` URL once the tunnels are ready, after a few seconds.
+Until then `handup pair` returns HTTP 409 with "waiting for the Cloudflare
+quick tunnel".
+
+The URL changes on every daemon restart, so paired devices must pair again.
+If `cloudflared` exits, remote access stays down until the daemon restarts.
+Quick tunnels fit trying handup out; for something stable, use your own tunnel.
+
+#### Install cloudflared
+
+| System | Command |
+|---|---|
+| macOS | `brew install cloudflared` |
+| Linux | Your distribution's `cloudflared` package (Arch: `sudo pacman -S cloudflared`), or the [Cloudflare package repository](https://pkg.cloudflare.com/) for Debian, Ubuntu and RHEL |
+| Windows, other | A binary from [cloudflared releases](https://github.com/cloudflare/cloudflared/releases/latest) |
+
+Cloudflare's [downloads page](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/)
+lists every package. The daemon looks for `cloudflared` on its `PATH`, then in
+`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/bin`, because a
+login service may start it with a shorter `PATH` than your shell.
+`handup remote tunnel --quick` refuses to switch while `cloudflared` is
+missing. In quick mode, `handup doctor` adds two rows: `cloudflared` (FAIL
+when it is not found) and `tunnel` (WARN while the daemon has no tunnel URL).
+
+### Your own tunnel
+
+```sh
+handup remote tunnel https://handup.example.com --preview-url https://preview.example.com
+```
+
+Start the tunnel yourself, then give handup its public URL. The command sets
+`remote.mode: tunnel`, `remote.public_url`, `remote.tunnel.preview_url` and
+`remote.tls.enabled: false`, clears `remote.bind`, and restarts the daemon.
+The URLs must be `https://` origins without a path.
+
+- Forward `public_url` to `127.0.0.1:<remote.port>` (default 7466).
+- Forward `--preview-url` to `127.0.0.1:<remote.preview_port>` (default 7467).
+  It must be a different origin from `public_url`. Without it, HTML and file
+  previews don't load on paired devices.
+
+Any tunnel that forwards HTTPS to a local port works: a Cloudflare named
+tunnel, Tailscale Funnel, ngrok, or a reverse proxy such as Caddy or nginx.
+A reverse proxy must append the client address to `X-Forwarded-For` so rate
+limits can tell clients apart; see [Rate limits](#rate-limits).
+
+```yaml
+remote:
+  mode: tunnel
+  public_url: https://handup.example.com
+  tunnel: { preview_url: https://preview.example.com }   # or { quick: true } with no URLs
+```
+
+If you set these keys by hand, restart the daemon yourself. Switching back
+with `handup remote tailscale` clears `remote.public_url`; `handup remote
+off` turns the listener off and keeps devices paired.
+
+Paired devices keep their tokens. The pairing link and Host/Origin checks use
+the tunnel's URL; `GET /v1/ui-settings` reports it to local callers as
+`remote_url`, which stays `null` until the listener is up (and for paired
+devices).
+
 ## Direct mode (not recommended)
+
+Direct mode serves handup over TLS on an address the other device can reach,
+with no Tailscale or tunnel in between. Anyone who can reach that address and
+obtain a device token can approve what your agents do. At every start the
+daemon prints this warning, `handup doctor` reports it, and every UI shows it
+as a persistent red banner (`remote_warning` in `GET /v1/ui-settings`):
+
+> Anyone who can reach this port and obtain a device token can approve arbitrary actions your agents take, including running commands on this machine. Prefer `tailscale` mode. Never port-forward without TLS; use short token lifetimes and revoke unused devices.
+
+### Automatic setup
+
+```sh
+handup remote direct          # --yes skips the prompt
+```
+
+The command checks that the internet can reach this computer before it
+changes anything:
+
+1. Finds this computer's LAN address and default gateway, and its stable
+   global IPv6 address if it has one (a temporary privacy address is not used,
+   because it changes daily).
+2. Asks the router for its internet address and to open ports: NAT-PMP or PCP
+   first, then UPnP IGD.
+3. Asks an echo service which public IPv4 address the internet sees, and, if the
+   computer has an IPv6 address, which IPv6 network the internet sees it from.
+
+IPv4 through the router comes first. When IPv4 cannot be reached, the command
+uses this computer's own IPv6 address instead. That happens when the router
+answers none of the port-opening protocols (turn on UPnP or NAT-PMP in its
+settings and retry), when your provider shares one public address between
+customers (carrier-grade NAT), when the router sits behind another router, or
+when the router's address differs from the one the internet sees. IPv6 is used
+only if the internet sees the computer from the same IPv6 network as its
+address; if your provider rewrites IPv6 prefixes, or IPv6 does not reach the
+internet, the command says so and does not use it. The check is done by the
+command; the daemon does not run the echo itself.
+
+It refuses, with a hint to use `handup remote tunnel --quick` or
+[Tailscale](#tailscale-recommended), when neither IPv4 nor IPv6 works. IPv4
+is still required: the computer's main network connection needs an IPv4 address
+and router, and IPv6-only networks are not supported.
+
+A computer that has a public address itself, and any computer using IPv6, needs
+`remote.port` set to `443` first (`handup config set remote.port 443`; binding a
+port below 1024 may need extra permission). IPv6 has no port translation, so the
+certificate check reaches port 443 directly.
+
+IPv6 limits: only devices that have IPv6 can open an `https://[<IPv6>]` address.
+Mobile data works on most carriers; Wi-Fi that is IPv4-only does not. Most home
+routers block incoming IPv6; see **Router firewall for IPv6** below.
+
+It then prints the direct-mode warning above, a reminder to let TCP
+`remote.port` and `remote.preview_port` through the computer's own firewall
+(`ufw: sudo ufw allow <port>/tcp`), and a Certificate Transparency
+notice, and asks **[y/N]**; without a terminal, pass `--yes`:
+
+> Every certificate is published in public Certificate Transparency logs, so anyone can see that this address serves HTTPS.
+
+Your public IP address therefore becomes publicly listed as an HTTPS server.
+Decline if that matters.
+
+After you accept, the command sets `remote.mode: direct`,
+`remote.direct.accept_risk: true`, `remote.direct.auto: true` and
+`remote.tls.enabled: true`, clears `remote.bind`, `remote.public_url`,
+`remote.tls.cert` and `remote.tls.key`, restarts the daemon like the other
+modes, and waits up to 3 minutes for the URL while printing the daemon's setup
+status (for example `getting a certificate for <ip>`). Then run
+`handup pair`; the link is `https://<public IP>/pair#code=…`
+(`https://[<IPv6>]/pair#code=…` over IPv6).
+
+What the daemon does while `remote.direct.auto` is on:
+
+- **Listens** on `::` at `remote.port` and `remote.preview_port`, which accepts
+  IPv4 and IPv6 connections. Where IPv6 is turned off on this computer it
+  listens on `0.0.0.0` instead. A firewall on this computer must allow both TCP
+  ports (see **Firewall** below).
+- **Opens router ports.** With IPv4, it maps external `443` to `remote.port`,
+  and `remote.preview_port` to itself. The leases last 1 hour and are renewed
+  every 5 minutes; they are removed when the daemon stops, and lapse by
+  themselves within the hour if it dies. With IPv6, it asks the router to let
+  TCP `443` and `remote.preview_port` in to this computer (PCP). That is best
+  effort: most home routers ignore it, see **Router firewall for IPv6** below.
+- **Gets a certificate** for the IP address from Let's Encrypt (its short-lived
+  profile, valid about 6 days) with the tls-alpn-01 challenge on port 443. No
+  account email is needed. It renews automatically at about half the
+  certificate's lifetime and swaps the new certificate in without a restart.
+  Certificate and account files live under `$XDG_STATE_HOME/handup/tls/acme/`
+  (`0600`). Pairing links carry no certificate fingerprint, because phones
+  and browsers trust the public CA.
+- **Publishes** `https://<public IP>` as the remote URL (`https://[<IPv6>]` for
+  an IPv6 address) and rechecks the address every 5 minutes. If IPv4 stops
+  working or comes back, it switches and posts the notice below.
+
+If your provider changes the public IP, the daemon gets a new certificate for
+it and posts an inbox notice, **Your public address changed**. Devices paired
+with the old address must pair again with `handup pair`.
+
+Failures (router stopped answering, port 443 not reachable, certificate
+refused) back off for up to an hour between tries and show as
+`direct mode is not working: …`. The message is `remote_status` in
+`GET /v1/ui-settings` (local callers only), and `handup doctor` shows it in
+a `direct` row: OK once ready, WARN otherwise.
+
+**Firewall.** A common cause of "the certificate authority could not
+reach https://<ip>:443" even though the router forwards correctly is a firewall on
+this computer (`ufw`, `firewalld`, Windows Defender Firewall, the macOS
+firewall) dropping the connection. Let in TCP `remote.port` and
+`remote.preview_port` (default 7466 and 7467), for example:
+
+```sh
+sudo ufw allow 7466/tcp && sudo ufw allow 7467/tcp
+```
+
+The router forwards external 443 to `remote.port`, so the firewall sees the
+connection on `remote.port`, not 443 (on a computer with its own public IP,
+IPv4 or IPv6, allow 443). The daemon retries by itself, up to an hour later; rerunning
+`handup remote direct` restarts it to retry at once.
+
+**Router firewall for IPv6.** Over IPv6 nothing is forwarded, so the certificate
+authority and your devices reach the computer only if the router lets the
+connection in. Most home routers block incoming IPv6 by default. If the
+certificate check fails with an IPv6 address, open the router's IPv6 firewall
+settings (often called IPv6 pinhole, port opening or "allow incoming") and allow
+TCP `443` and `remote.preview_port` (default 7467) to this computer's IPv6
+address. Use the stable address `handup remote direct` printed, not a
+temporary one.
+
+Phones on the same Wi-Fi reach an IPv4 address `https://<public IP>` only if
+the router supports NAT loopback (hairpinning). If pairing fails at home but
+works on mobile data, that is why. IPv6 addresses have no such problem.
+
+To turn it off, run `handup remote off`: the daemon restarts, stops listening
+and removes the router mappings; paired devices stay paired. `handup remote
+tailscale` also leaves automatic direct mode and clears `remote.tls.enabled`
+and `remote.direct.auto`.
+
+### Manual setup
+
+Use this for a LAN address, or a public address with your own certificate.
+handup opens nothing on your router.
 
 ```yaml
 remote:
@@ -428,11 +665,9 @@ The daemon refuses to start in direct mode without `accept_risk: true` and TLS,
 and it refuses plaintext listeners outside loopback and the tailnet. When `tls.cert` and
 `tls.key` are empty, handup generates a self-signed certificate under the state
 directory, reuses it across restarts, and pins its fingerprint in the pairing
-QR code. At every start the daemon prints this warning, `handup doctor` reports
-it, and every UI shows it as a persistent red banner (`remote_warning` in
-`GET /v1/ui-settings`):
-
-> Anyone who can reach this port and obtain a device token can approve arbitrary actions your agents take, including running commands on this machine. Prefer `tailscale` mode. Never port-forward without TLS; use short token lifetimes and revoke unused devices.
+QR code. `remote.bind` is required here; with `remote.direct.auto` it must be
+empty (the daemon listens on `::`, which also accepts IPv4, or on `0.0.0.0` where
+IPv6 is turned off).
 
 ### Rate limits
 
@@ -440,6 +675,10 @@ In every remote mode, and per peer IP:
 
 - 5 pairing exchanges per minute. Every attempt counts, even before its body arrives.
 - 10 failed authentications per minute. After that, requests get HTTP 429 until the window passes.
+
+In tunnel mode the TCP peer is the tunnel on loopback, so handup charges the
+client IP from the rightmost `X-Forwarded-For` entry, the one your tunnel
+appended. Earlier entries a client supplied are ignored.
 
 ## Notification backends
 
@@ -528,16 +767,20 @@ removed; loading them reports a migration hint.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `remote.mode` | `off` | `off`, `tailscale`, or `direct`; `handup remote tailscale` / `off` applies the change, or set manually and restart |
-| `remote.bind` | empty | Listener IP; tailscale discovers it when empty |
+| `remote.mode` | `off` | `off`, `tailscale`, `tunnel`, or `direct`; `handup remote tailscale` / `tunnel` / `direct` / `off` applies the change, or set manually and restart |
+| `remote.bind` | empty | Listener IP; tailscale discovers it when empty; tunnel uses `127.0.0.1` when empty and accepts only loopback; direct requires it unless `remote.direct.auto` (then empty: it listens on `::`, which also takes IPv4) |
 | `remote.port` | `7466` | API and web UI |
 | `remote.preview_port` | `7467` | Separate preview origin |
-| `remote.public_url` | empty | Externally visible origin for pairing links and Host checks |
+| `remote.public_url` | empty | Externally visible origin for pairing links and Host checks; required in tunnel mode unless `remote.tunnel.quick` |
 | `remote.web_dir` | empty (automatic discovery) | Built web inbox directory; see [lookup order](#web-ui) |
 | `remote.web_origin` | empty | Extra trusted browser origin |
-| `remote.tls.enabled` | `false` | TLS on the remote listener (required for direct) |
-| `remote.tls.cert`, `remote.tls.key` | empty | Your PEM cert and key; empty generates a self-signed pair |
+| `remote.tls.enabled` | `false` | TLS on the remote listener (required for direct, refused in tunnel) |
+| `remote.tls.cert`, `remote.tls.key` | empty | Your PEM cert and key; empty generates a self-signed pair (with `remote.direct.auto`, must be empty: Let's Encrypt supplies the certificate) |
 | `remote.direct.accept_risk` | `false` | Required for direct mode |
+| `remote.direct.auto` | `false` | Direct mode: the daemon opens router ports and serves a Let's Encrypt certificate for your public IPv4 address, or this computer's IPv6 address when IPv4 cannot be reached (IPv6 needs `remote.port` 443); set by `handup remote direct`. Needs empty `remote.bind`, `remote.public_url`, `remote.tls.cert` and `remote.tls.key`. Listens on `::` (IPv4 too), or `0.0.0.0` where IPv6 is off |
+| `remote.direct.acme_directory` | empty | With `remote.direct.auto`: ACME directory URL; empty uses Let's Encrypt production. Must be `https://` |
+| `remote.tunnel.quick` | `false` | Tunnel mode: the daemon runs Cloudflare quick tunnels with `cloudflared`; `remote.public_url` and `remote.tunnel.preview_url` must be empty |
+| `remote.tunnel.preview_url` | empty | Tunnel mode: https origin that forwards to `remote.preview_port`; without it HTML and file previews don't load |
 
 Every `remote.*` key (relay included) applies only after a daemon restart;
 `handup remote tailscale` and `handup remote off` handle this for mode changes

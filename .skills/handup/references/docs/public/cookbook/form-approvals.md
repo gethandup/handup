@@ -90,4 +90,6 @@ The form is human input, and your payment API is the trust boundary.
 - **Deploys:** `environment` (select), `canary_percent` (text), `notify_channel` (boolean).
 
 Forms always wait for a human: [YOLO mode](../rules.md#yolo-mode) never
-auto-approves a request with `input.fields`.
+auto-approves a request with `input.fields`, and an `approve` or `deny` rule
+or [scoped allow](../rules.md#scoped-allow) skips it unless the rule's matcher
+names the request `kind`.

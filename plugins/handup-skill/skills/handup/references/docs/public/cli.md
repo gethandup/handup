@@ -40,6 +40,9 @@ handup storage --json        # disk use by category, retention, last cleanup
 handup storage clean history --older-than 30d  # background cleanup; or files, --all
 handup license status        # trial days left or license; activate KEY | import FILE | deactivate
 handup remote tailscale      # enable Tailscale access; restart daemon if needed, print URL
+handup remote tunnel --quick  # free Cloudflare quick tunnel (needs cloudflared); URL changes on restart
+handup remote tunnel https://handup.example.com [--preview-url URL]  # your own tunnel; --yes skips the prompt
+handup remote direct         # internet access via your router + Let's Encrypt certificate, no Tailscale (--yes skips the prompt)
 handup remote off            # disable remote listener; keep devices paired
 handup pair --scope decide   # QR pairing; offers Tailscale setup on a terminal if access is off
 handup pair --relay          # uses the configured relay, even with remote.mode off
@@ -57,6 +60,8 @@ handup mute --agent A --for 1h  # silence a source's notifications (--session, -
 handup unmute <id>           # or --all
 handup report                # support page in the browser; --feature, --question, --print
 handup version --plain       # alias: handup v
+handup update               # newer release? script installs replace themselves; others print the command (exit 7)
+handup update --check --json # report only, never install
 handup config init           # --force overwrites existing config
 handup config show|path|edit|keys
 handup config show --effective  # every setting, marked file or default
@@ -136,16 +141,63 @@ It checks that the daemon reports the requested mode, then prints the URL and
 **Next: run handup pair**. If config and the running daemon already use
 Tailscale, it does not restart. handup never changes your Tailscale configuration.
 
+`handup remote tunnel` turns on [tunnel mode](remote.md#tunnel-mode) for access
+from the internet without Tailscale. `handup remote tunnel <https-url>
+[--preview-url <https-url>]` takes your own tunnel's URL (a Cloudflare named
+tunnel, Tailscale Funnel, ngrok or a reverse proxy that forwards to
+`127.0.0.1:remote.port`, and the preview URL to `remote.preview_port`);
+`handup remote tunnel --quick` has the daemon start two Cloudflare quick
+tunnels with `cloudflared` instead, prints the `*.trycloudflare.com` URL once
+ready, and needs [`cloudflared`](remote.md#install-cloudflared) installed
+(it refuses to switch while `cloudflared` is missing). It prints an internet-exposure
+warning and asks **[y/N]**; without a terminal, pass `--yes`. It sets
+`remote.mode: tunnel`, `remote.public_url`, `remote.tunnel.preview_url` and
+`remote.tunnel.quick`, clears `remote.bind`, sets `remote.tls.enabled: false`
+and restarts the daemon like the other modes. The quick URL changes on every
+daemon restart, so paired devices must pair again.
+`handup remote tailscale` clears `remote.public_url` when it switches from
+tunnel mode.
+
+`handup remote direct` turns on automatic [direct mode](remote.md#automatic-setup):
+`https://<your public IP>` without Tailscale or a tunnel. It detects this
+computer's LAN address, gateway and stable global IPv6 address (if any), asks the
+router (NAT-PMP/PCP, else UPnP) for its internet address, and checks which
+public IPv4 address (and IPv6 network) an echo service sees. IPv4 through the
+router is preferred. When IPv4 cannot be reached (router offers no port opening,
+carrier-grade NAT, another router in front), it uses this computer's own IPv6
+address instead, at `https://[<IPv6>]`; it refuses, with a hint to use
+`handup remote tunnel --quick` or Tailscale, when neither works (IPv4 is still
+required; IPv6-only networks are not supported). It then shows the direct-mode
+warning and a Certificate Transparency notice (the certificate makes your IP
+address public) and asks **[y/N]**; without a terminal, pass `--yes`. It sets
+`remote.mode: direct`, `remote.direct.accept_risk`, `remote.direct.auto` and
+`remote.tls.enabled` to true, clears `remote.bind`, `remote.public_url`,
+`remote.tls.cert` and `remote.tls.key`, restarts the daemon, and waits up to 3
+minutes for the URL while printing the daemon's setup status. The daemon listens
+on `::` (IPv4 too; `0.0.0.0` where IPv6 is off). Over IPv4 it forwards router
+ports 443 and `remote.preview_port`; over IPv6 it asks the router to let them in
+(best effort: most home routers block incoming IPv6, so you may need to allow
+TCP 443 and `remote.preview_port` to this computer in the router's IPv6 firewall
+settings). It gets and renews a Let's Encrypt certificate for the address, and
+asks paired devices to pair again if the address changes. A computer with its
+own public IP, or using IPv6, needs `remote.port` 443. Only devices with IPv6 can
+reach an IPv6 address. A firewall on this computer (ufw, firewalld, Windows or
+macOS firewall) must allow TCP `remote.port` and `remote.preview_port`, or the
+certificate check fails; the command reminds you before asking for consent.
+`handup remote tailscale` clears `remote.tls.enabled` and `remote.direct.auto`
+when it switches from automatic direct mode.
+
 `handup remote off` sets the mode to `off` and applies it the same way; paired
-devices stay paired. On Windows, switching a running daemon asks you to quit
-it and run `handup serve` again.
+devices stay paired, and direct mode's router mappings are removed. On Windows,
+switching a running daemon asks you to quit it and run `handup serve` again.
 
 For non-relay pairing when remote access is off, `handup pair` on a terminal
 with Tailscale connected asks **Turn on remote access over Tailscale now? [Y/n]**.
 Enter or **y** enables access and continues pairing. With `--json`, no terminal,
 or a declined prompt, it exits with an error telling you to run
-`handup remote tailscale`. Without Tailscale, it explains how to set it up or
-use `handup pair --relay` with a configured relay.
+`handup remote tailscale`. Without Tailscale, it explains how to set it up and
+suggests `handup remote tunnel --quick` or `handup pair --relay` with a
+configured relay.
 
 If `remote.mode` is already `tailscale` and `remote.bind` is empty, a daemon
 started before Tailscale connects keeps serving locally and retries discovery
@@ -159,6 +211,15 @@ address (or `remote.bind`) and a TCP connection to `remote.port` (2-second
 timeout). Missing/disconnected Tailscale or "nothing answers" produces WARN
 with a fix and `handup remote tailscale`; this is not a phone reachability
 test. With mode `off` and Tailscale connected, it suggests enabling access.
+In tunnel mode the row is always WARN: it shows the tunnel URL (or says
+Cloudflare quick tunnel) and the internet-exposure warning. Every new pairing in
+tunnel or direct mode posts an info notice naming the device's IP and
+`handup devices revoke <id>`. In quick-tunnel mode the doctor also adds a
+`cloudflared` row (FAIL with install instructions when it is not found) and a
+`tunnel` row (WARN while the daemon has not published a tunnel URL). In
+automatic direct mode the `remote` row is WARN with the direct-mode warning,
+and a `direct` row shows the daemon's setup status: OK once the URL and
+certificate are ready, WARN with the reason (router, certificate) otherwise.
 See [Remote access](remote.md) for setup and manual configuration.
 
 ## Agent integration
@@ -210,6 +271,7 @@ agent failed. `--client` and `--list` are rejected with `all` (exit 4). Bare
 | 4 | error |
 | 5 | ran in the desktop app |
 | 6 | license required |
+| 7 | `handup update` found a newer release that handup does not install itself (see [Update](#update)) |
 
 The status codes apply to `ask`, `wait`, `status`, `show`, `approve`, `deny`,
 and `cancel`; `ls` returns 0 on success. `delete` returns 0 on complete success
@@ -272,7 +334,10 @@ immutable, SHA-256-addressed blobs. Directories use `files` previews; an
 rejected; a symlink given as the preview path itself is followed. `--command` adds a
 shell snapshot; submitting it does not execute it. The human can explicitly
 choose [Run in the desktop app](desktop.md#run-a-command). `--git-diff [RANGE]`
-snapshots Git's unified diff. MIME is sniffed from bytes and extensions.
+snapshots Git's unified diff, named `git.diff`. MIME is sniffed from bytes and extensions.
+A stdin preview has no file name, so it is stored as `stdin.<ext>` (`stdin.md`,
+`stdin.diff`, `stdin.json`, `stdin.html`, `stdin.txt` for text and code); that
+name and extension decide the app the human's **Open** hands it to.
 
 Inline JSON-request previews over `previews.inline_max` (64 KiB) move into
 blobs. Limits: 512-byte title, 64 KiB summary/input, 64 previews, 32 choices,
@@ -396,6 +461,8 @@ handup config set requests.max_per_minute 120  # creation cap per source; 0 = of
 handup config set decisions.primary_side left  # Approve/Submit on the left
 handup config set keys.approve shift+y
 handup config set keys.help f1
+handup config set updates.check false        # no daily update check or notice
+handup config set updates.auto_install true  # daemon installs it when idle (install-script copies only)
 handup config get keys.approve
 ```
 
@@ -784,6 +851,37 @@ replies ignore fields a client does not know, so older clients keep working
 against a newer daemon, while request and decision input still rejects unknown
 fields. `handup demo` creates PNG/WAV/HTML/diff/bundle/JSON/command/PDF
 samples at runtime; video requires ffmpeg and is skipped when absent.
+
+## Update
+
+`handup update` reads the release feed, prints the version and its release
+notes, and installs it when this copy came from the install script or an
+unzipped release in a folder you can write. It checks the download against the
+release signature, keeps the old binary as a backup (restored if the new one
+fails to start), and restarts the daemon's user service. Then it prints the
+[steps to finish](downloads.md#updates). `--check` only reports; `--json` prints
+`current`, `latest`, `update_available`, `install`, `action` (`installed`,
+`available`, `manual` or `up_to_date`), `notes`, `notes_url` and, when a manual
+step is needed, `command` and `download_url`.
+
+Copies that something else owns are never replaced. For Homebrew, a deb, rpm,
+pacman or Alpine package, or the CLI bundled with the desktop app, `handup
+update` prints the command or the download and exits **7**. It exits 0 when
+up to date or after installing, and 4 when the feed cannot be reached or the
+download fails verification.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `updates.check` | `true` | The daemon looks for a newer release once a day and posts one **update available** notice per version in the inbox |
+| `updates.auto_install` | `false` | The daemon also installs it, only for install-script copies and only when nothing is pending and no Run is active; if a request arrives during the download, the restart onto the new version waits until handup is idle again. Needs `updates.check` |
+| `updates.url` | built-in feed | A `releases.json` URL to read instead (self-hosting); downloads are still signature-checked |
+
+A failed automatic install posts one notice per failed version and retries
+once a day without another notice. `handup doctor` has an `update` row that
+shows the last check, an available version and the last failure (WARN), and
+`handup version` adds a line when a newer release is known. Neither contacts the
+network. The feed is `https://gethandup.dev/updates/releases.json`, with GitHub
+Releases as the fallback.
 
 ## Uninstall
 

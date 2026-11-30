@@ -66,7 +66,8 @@ approves or denies it here, and handup still never sends mail.
 - An approval's `decision.fields` on an email request must be a complete draft
   `{to, cc, bcc, subject, body}` meeting the same rules; the API and CLI
   reject anything else with HTTP 400, so an approved edit is always sendable.
-- Attachments are shown as chips the human can open or download. `blob` is a
+- Attachments are shown as chips the human can open or download (an `.html`
+  attachment opens in a browser app like any other file). `blob` is a
   hash from `POST /v1/blobs`; the CLI and MCP also accept a local `path` and
   upload it for you. Without either, the chip shows the name only.
 - `in_reply_to` is the earlier message, shown collapsed under the body.

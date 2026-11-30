@@ -49,7 +49,7 @@ What each part does:
 | --- | --- |
 | Two `approve` options | The human picks the path; `decision.option` is `now` or `schedule` |
 | `textarea` field with `default` | The draft is editable in place; the edit returns as `fields.text` |
-| `risk: high` | High-risk alerting; [YOLO](../rules.md#yolo-mode) never approves it either, because it has a form and two approve options |
+| `risk: high` | High-risk alerting; [YOLO](../rules.md#yolo-mode) never approves it either, and neither does an `approve` rule without `kind` or a scoped allow, because it has a form and two approve options |
 | `timeout` + `on_timeout: deny` | After two hours the request expires with a denied decision (exit 2) |
 | `dedupe_key` from a content hash | Rerunning the agent on the same text returns the same pending request |
 

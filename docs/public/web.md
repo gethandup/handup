@@ -70,6 +70,14 @@ always cycle preview tabs. The built-in keys work in Inbox and read-only
 History, without taking brackets typed in fields; the buttons work on touch
 screens too. See [desktop keys](desktop.md#keys).
 
+Every file preview has **Open** and **Download**. In a browser, **Open** shows
+images, audio, video, PDF and plain text in a new tab; HTML and other types the
+daemon serves as an attachment are downloaded instead, so agent HTML never runs
+as the inbox page (it still renders in the sandboxed preview frame). Inline text,
+Markdown, code, diff, JSON and HTML previews get the same row and download a copy
+named after the preview (`preview.md`, `<title>.html`, …). See
+[web UI security](remote.md#web-ui).
+
 Unread automatic decisions open through **N auto-handled · View** above the
 list, with **← Inbox** and **Mark read**, not an Auto-handled tab. Marking read
 syncs across every device connected to the same daemon and survives daemon
@@ -99,8 +107,10 @@ There is no native iPhone app. On an iPhone, use the web inbox in Safari.
 | Where the browser is | Setup | Notes |
 | --- | --- | --- |
 | Phone, iPhone or another computer, anywhere | [Tailscale](#tailscale-recommended) | **Recommended.** Only your own devices can connect |
+| Phone, iPhone or another computer, anywhere, without Tailscale | [Tunnel mode](#through-a-tunnel) | Reachable from the internet through an HTTPS tunnel; shows a warning |
 | The computer that runs handup | [Desktop app](#on-the-same-computer) | A browser here needs Tailscale or a self-signed certificate |
 | Another device on the same network, without Tailscale | [Direct mode](#on-your-network-without-tailscale) | **Not recommended.** Self-signed TLS and a permanent risk banner |
+| Phone or computer anywhere, without Tailscale or a tunnel | [Automatic direct mode](#from-the-internet-without-tailscale-or-a-tunnel) | **Not recommended.** Your router forwards ports to handup (or, over IPv6, must let them in); Let's Encrypt certificate for your public IP; works behind carrier-grade NAT only through IPv6 |
 | Anywhere, through the [relay](relay.md) | Not supported | Relay pairing links pair only in the Android app |
 
 Every setup uses two ports on the computer: `remote.port` (default 7466) for
@@ -161,7 +171,35 @@ Traffic between tailnet devices is encrypted by WireGuard, so the address uses
 plain `http://`. Use the IP address from the pairing link: handup refuses other
 host names, such as your MagicDNS name, with `host not allowed`. For an HTTPS
 name, run `tailscale serve` yourself and set `remote.public_url`; see
-[Tailscale](remote.md#tailscale-recommended). Never use `tailscale funnel`.
+[Tailscale](remote.md#tailscale-recommended). To publish handup to the internet
+on purpose, use [tunnel mode](#through-a-tunnel) instead of `tailscale funnel`.
+
+## Through a tunnel
+
+Tunnel mode serves handup on `127.0.0.1` and lets an HTTPS tunnel carry it
+to the internet, so a browser anywhere needs no Tailscale. Anyone who gets a
+pairing link within its 2 minutes, or a paired device's token, can approve
+what your agents do, so keep pairing links private. handup prints a warning
+and asks for a yes.
+
+1. Turn on remote access, with a free Cloudflare quick tunnel (needs
+   [`cloudflared`](remote.md#install-cloudflared)
+   installed, no account) or with a tunnel you run:
+
+   ```sh
+   handup remote tunnel --quick
+   handup remote tunnel https://handup.example.com --preview-url https://preview.example.com
+   ```
+
+   The tunnel must forward the first URL to `127.0.0.1:7466` and the preview
+   URL to `127.0.0.1:7467`. Without `--preview-url`, HTML and file previews
+   don't load. A reverse proxy must append `X-Forwarded-For`.
+2. Run `handup pair` and open the printed `https://…/pair#code=…` link in the
+   browser, or scan its QR code, then press **Pair**.
+
+A quick tunnel's address changes whenever the daemon restarts, so pair the
+browser again afterwards. See [tunnel mode](remote.md#tunnel-mode) for
+details. When you finish, `handup remote off` stops serving it.
 
 ## On the same computer
 
@@ -190,12 +228,47 @@ browser on the same computer anyway:
   fingerprint as described in [direct mode](#on-your-network-without-tailscale),
   accept the browser's warning, and press **Pair**.
 
+## From the internet without Tailscale or a tunnel
+
+`handup remote direct` makes handup reachable at `https://<your public IP>`
+through your router, with a free Let's Encrypt certificate, so a browser
+trusts it with no certificate warning:
+
+```sh
+handup remote direct
+handup pair
+```
+
+The command checks your router (NAT-PMP, PCP or UPnP) and public IPv4 address.
+If IPv4 cannot work (carrier-grade NAT, a second router, a router without port
+opening) and the computer has its own IPv6 address that the internet can see, it
+uses that instead, at `https://[<IPv6>]`; otherwise it refuses with a hint. It
+shows the risk warning and a notice
+that Let's Encrypt publishes the certificate in Certificate Transparency logs,
+so your IP address becomes publicly listed as an HTTPS server, then asks
+**[y/N]** (`--yes` skips). Over IPv4 the daemon forwards router ports 443 and 7467
+and renews the certificate and the port leases on its own. Over IPv6 nothing is
+forwarded: the daemon asks the router to let the ports in, and most home routers
+ignore that, so allow TCP 443 and 7467 to this computer in the router's IPv6
+firewall settings. IPv6 needs `remote.port` set to 443, and only browsers with
+IPv6 can open the address. Anyone on the internet
+can reach the page, so keep pairing codes private; a device still needs a
+paired token. If your provider changes your public IP, the inbox shows **Your
+public address changed** and browsers must pair again. Over IPv4, a browser on the home
+Wi-Fi needs router NAT loopback; if the link fails there, try mobile data. If
+the computer runs a firewall (ufw, firewalld, Windows or macOS firewall), let in
+TCP ports 7466 and 7467 first (`sudo ufw allow 7466/tcp && sudo ufw allow 7467/tcp`),
+or the certificate check fails.
+`handup remote off` turns it off and removes the router mappings. See
+[Direct mode](remote.md#automatic-setup) for details.
+
 ## On your network without Tailscale
 
-Direct mode listens on a network address over TLS. Anyone who can reach the
-port and gets a device token can approve what your agents do, including
-running commands on your computer. Prefer [Tailscale](#tailscale-recommended).
-Never forward this port from your router to the internet.
+Manual direct mode listens on a network address over TLS with a self-signed
+certificate. Anyone who can reach the port and gets a device token can approve
+what your agents do, including running commands on your computer. Prefer
+[Tailscale](#tailscale-recommended). Do not forward this port from your router
+yourself; for internet access use the automatic setup above.
 
 1. Find the computer's network address (for example `192.168.1.20`) and set
    these keys in this order. handup rejects `remote.mode direct` before
@@ -253,6 +326,9 @@ paired. See [Managing devices](remote.md#managing-devices).
 | `handup web UI files are missing` (HTTP 503) | Reinstall handup v0.1.2 or later, or set `remote.web_dir` to your installed web inbox files |
 | `host not allowed` | Open the address from the pairing link, or set `remote.public_url` for your own host name |
 | **Device not paired** | Run `handup pair` again: each link works once, for 2 minutes |
-| The page does not load | Run `handup doctor` on the computer: the `remote` row warns if Tailscale is missing/disconnected or nothing answers on the tailnet port. Check Tailscale on both devices (`tailscale status`); in direct mode, check the firewall allows ports 7466 and 7467 |
-| `handup pair` answers that remote access is off | Run `handup remote tailscale`, then `handup pair` |
+| The page does not load | Run `handup doctor` on the computer: the `remote` row warns if Tailscale is missing/disconnected or nothing answers on the tailnet port. Check Tailscale on both devices (`tailscale status`); in direct mode, check the firewall allows ports 7466 and 7467 (automatic direct mode: its `direct` row shows what is stuck; on the home Wi-Fi it needs router NAT loopback, so try mobile data); in tunnel mode, check the tunnel is running and forwards to `127.0.0.1:7466` |
+| `handup pair` answers that remote access is off | Run `handup remote tailscale` (or `handup remote tunnel --quick` without Tailscale), then `handup pair` |
+| `handup pair` says it is waiting for the Cloudflare quick tunnel | The daemon is still starting `cloudflared`; retry in a few seconds. If it never comes up, run `handup doctor`: its `cloudflared` row fails when the program is not found (see [Install cloudflared](remote.md#install-cloudflared)), and its `tunnel` row warns while the daemon has no tunnel URL. Then check the daemon log |
+| A quick tunnel's link stopped working after a restart | The address changes on every daemon restart; run `handup pair` and pair the browser again |
+| HTML and file previews don't load through a tunnel | Add `--preview-url` for a tunnel that forwards to `127.0.0.1:7467` |
 | `handup pair` says remote access is waiting for Tailscale | Connect Tailscale on the computer (`sudo tailscale up` on Linux, or open the Tailscale app elsewhere), then retry pairing. With Tailscale mode enabled and no `remote.bind`, the daemon keeps serving locally and binds the remote listener automatically; no handup restart is needed |

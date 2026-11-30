@@ -14,8 +14,8 @@ platform. No Rust toolchain or source build is required.
 
 On Windows x86-64 the desktop app is a beta: run
 `handup-desktop_<version>_amd64-setup.exe` (see
-[downloads](downloads.md#windows); it is not code-signed, so SmartScreen asks
-you to confirm with **More info** → **Run anyway**). It installs per user,
+[downloads](downloads.md#windows); it is not code-signed, so Windows warns on
+first run: see [Windows security warnings](downloads.md#windows-security-warnings)). It installs per user,
 bundles `handup.exe` next to the app and starts the daemon on launch. Running
 commands from a request is not supported on Windows; the tray is untested
 there, and the daemon's desktop notifications have no action buttons.
@@ -276,7 +276,7 @@ and view-only devices show a read-only list. You can also use
 | `r` | Run / Run as admin (desktop app, eligible command requests) |
 | `u` | Undo the newest decision still waiting to be sent; press again for the one before |
 | `Enter` | On a question, submit once every question is answered (a question's only choice, such as OK, counts as answered, so an OK-or-reply question submits without typing); otherwise step into the first open question's answers (`↑`/`↓` or `j`/`k` move, `Space` or `Enter` chooses, `Tab` goes to the next field, `Esc` returns to the list). Enter never moves into a reply box: press `f`. On a notice, OK; otherwise like `o` |
-| `o` | Open the file on screen in its default app (in a file bundle, the file picked in the list) |
+| `o` | Open the file on screen in its default app (in a file bundle, the file picked in the list); an inline text, Markdown, code, diff, JSON or HTML preview opens as a temporary copy |
 | `[` / `]` | Previous / next file within a file bundle or multi-file diff; otherwise previous / next preview (also in History; wraps) |
 | `{` / `}` | Previous / next preview, even when the current preview has several files (also in History; wraps) |
 | `Ctrl+E` / `Ctrl+Y` | Scroll the request on screen down / up a line (also in History) |
@@ -328,7 +328,7 @@ summary with **OK** and **Dismiss** actions, which send no reply.
 `t` switches to an explicit light or dark theme. The **Settings** button in the
 header opens a dialog with collapsible **Appearance**, **Decisions**, **Sync**,
 **Read aloud**, [**Dictation**](#dictation), [**Storage**](#storage), [**License**](license.md), **Test**, **Keyboard shortcuts**,
-[**Help & feedback**](index.md#report-a-bug-or-request-a-feature), and **About** groups. **Appearance** sets the theme (System,
+[**Help & feedback**](index.md#report-a-bug-or-request-a-feature), [**Updates**](#updates) and **About** groups. **Appearance** sets the theme (System,
 Light, Dark), color palette, density, and layout. **Decisions** holds the undo
 window, approve button side, **Swipe cards** on narrow screens (on by default),
 and the desktop-only **Focus on new requests** switch and **Show output after Run**.
@@ -442,6 +442,30 @@ is connected to. The daemon builds a harmless low-risk sample titled
 `handup-test`, and a 15-minute timeout. Approving or denying it performs no
 action. Use it to try previews, questions, notifications, and the decision flow.
 Remote clients need `decide` scope; view-only devices cannot send tests.
+
+## Updates
+
+**Settings → Updates** (desktop and Android apps, not the browser) shows the
+version, when it last checked, and the result, with **Update automatically**
+(on by default), **Check now** and a **Changelog** link. The app checks once a
+day. What it does with a new version depends on how it was installed:
+
+- AppImage and macOS: downloads and installs in the background, never while a
+  Run is in progress, then shows **Restart to update**.
+- Windows: downloads in the background; the installer runs when you press
+  **Restart to update** or quit the app.
+- `.deb` and `.rpm`, and any install with automatic updates off: shows
+  **Install vX.Y.Z**. The system asks you to authorize the install.
+- Builds that cannot update themselves say so; update them with the package
+  manager or installer they came from.
+
+A new version also shows one **Update available** line under the header, and
+after an update a **What's new** card with the release notes. A failed
+automatic update gives one notice per failed version; the error and attempt
+count stay in Settings. Updates are checked against the release signature
+before they install. `handup update` on a `handup` CLI bundled with the app
+tells you to update the app. See [updates](downloads.md#updates) for the feed
+and manual steps.
 
 ## Read aloud
 
@@ -643,7 +667,7 @@ Each code works once and expires after 2 minutes; the dialog counts down and
 **New code** issues a fresh one. When a phone uses the code, the dialog shows
 "Paired: \<name\>". For direct/Tailscale pairing when remote access is off, the
 dialog shows **Remote access is off**, tells you to run
-`handup remote tailscale`, and links to [Remote access](remote.md).
+`handup remote tailscale` (or `handup remote tunnel --quick` without Tailscale), and links to [Remote access](remote.md).
 If the daemon started before Tailscale connected, the dialog instead reports
 that remote access is waiting for Tailscale. Local approvals still work;
 connect Tailscale, then request a new code once the listener binds automatically.
@@ -688,7 +712,11 @@ controls with one set of file actions, not a second file toolbar.
 
 HTML previews load from a separate `handup-preview:` origin inside a sandboxed
 iframe with no `allow-same-origin`. The origin's CSP blocks network access, and
-Tauri IPC is not exposed to it.
+Tauri IPC is not exposed to it. That applies to the inline rendering only:
+**Open** on an HTML file (a single HTML preview, an `.html` file in a bundle or
+an `.html` email attachment) hands it to your default browser like any other
+file. There it runs outside handup's sandbox as an ordinary local page, so open
+only HTML you trust.
 
 Web and `mailto:` links always open in your system browser or mail app, never
 inside the handup window.
@@ -701,6 +729,16 @@ a native save dialog for files or `.zip` bundles, starting in your Downloads
 folder. The dialog confirms overwrites rather than handup adding numbered ` (1)`
 names. Cancelling saves nothing and shows **Download cancelled**; a completed
 save shows **Saved to** followed by the full path.
+
+Previews sent inline (MCP `content` or API `inline`, with no stored file) of type
+text, Markdown, code, diff, JSON or HTML show the same **Open** and **Download**
+row. handup writes a temporary copy named from the preview's `name` or title with
+a matching extension (`preview.md`, `<title>.html`, …) and opens or saves that
+copy; the `o` key opens it too. Command previews have no **Open**, because
+opening a script with the system handler can run it. File previews made from
+stdin (`handup ask --preview TYPE:-`) are named `stdin.<ext>` (`stdin.md`,
+`stdin.json`, …) and the `--git-diff` preview is `git.diff`, so Open picks an
+app by extension.
 
 On Linux, audio and video play through GStreamer. If a clip says it could not
 be decoded, install `gst-plugins-good`, `gst-plugins-bad`, and `gst-libav`

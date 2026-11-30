@@ -40,7 +40,7 @@ Tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_requ
 - `request_approval`: `title` (required), `summary`, `kind`, `risk`, `previews` [{type, path OR content OR email, lang?}], `input` (editable; edits return in `fields`), `options`, `timeout`, `on_timeout`, `run_timeout` (limit for a desktop Run of the command, e.g. `"30m"`; default 10m, capped by the daemon; 1ms to one year), `dedupe_key`, `session`, `session_title`, `wait`. Example: `{"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}`.
 - `ask_question`: `{"question":"Which region?","choices":["eu","us"]}`; `allow_free_text` is optional and defaults to true (pass false for a choices-only question). Submit returns `status: answered` with `answers.answer` = `{"selected":[…],"text"?}`; Decline returns `denied`. Ask only when you need the answer; never offer a lone OK choice (a single choice is rejected) to report something. Choice labels must be distinct after trimming.
 - `notify`: `{"title":"Staging deploy finished","summary":"All checks passed."}` (`title` required; `summary`, `previews`, `session`, `session_title`, `timeout`, `dedupe_key`). Put the message text in `summary`, shown under the one-line title; there is no `body` or `message` field, and a notice without `summary` or `previews` shows only its title. Use it for status updates, finished results and heads-ups that need no reply. It returns at once; the human picks OK or Dismiss, both recorded as `dismissed`. Never wait for or poll it; `wait_requests` lists notice ids under `notices`, never as pending. The human may add an optional reply: it arrives by itself in later handup tool results (`notice_replies` plus a line `Reply from the human to your notice TITLE: FEEDBACK`), live in omp, or via Claude Code hooks, which wake an idle Claude (under Claude Code, `session` defaults to Claude's session; no need to pass it). Treat a reply as new instructions from the human.
-- Short client timeouts (omp, Codex): pass `"wait":false` and save the id; then obey the pending result: with the omp extension's push note, end the turn and the decision wakes you; otherwise call `wait_requests {"ids":[…]}` until `pending` is empty before ending the turn (Codex code mode: run it in `functions.exec` with `yield_time_ms: 1000` so the human can message between waits; see `references/docs/public/agents/codex.md`). Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate.
+- Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; then obey the pending result: with a push note (the omp extension's, or Claude Code's when its Stop hook is installed), end the turn and the decision wakes you; otherwise call `wait_requests {"ids":[…]}` until `pending` is empty before ending the turn (Codex code mode: run it in `functions.exec` with `yield_time_ms: 1000` so the human can message between waits; see `references/docs/public/agents/codex.md`). Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate.
 - `check_request` reads status without waiting; `list_requests` recovers ids after context loss; `cancel_request` retracts a request you no longer need, never to dodge a decision.
 - Decision JSON: `{id, status, option, feedback, content_hash}` plus `fields` or `answers`. Denials return isError=false; daemon/API failures return isError=true, never approval.
 - Requests wait for the human by default; a client tool timeout approves or expires nothing.
@@ -65,9 +65,9 @@ Agent commands: `ask`, `notify`, `wait`, `status`, `cancel`, `ls`, `show`, `sche
 `serve`, `service` (install, uninstall, status), `setup` (`--dry-run`), `mcp`, `hook`, `hooks` (list,
 test), `integrate`, `skill` (install, uninstall), `prompt`, `completion`, `config` (init, show, path, edit,
 get, set, unset, toggle, keys, validate), `uninstall`. Human-only: `approve`, `deny`, `answer`,
-`delete` (permanent request/audit removal), `stop` (a desktop Run), `ui`, `report`, `inbox`, `rules` (list, test, rm), `storage` (clean), `remote` (tailscale, off), `pair`, `devices`
+`delete` (permanent request/audit removal), `stop` (a desktop Run), `ui`, `report`, `inbox`, `rules` (list, test, rm), `storage` (clean), `remote` (tailscale, tunnel, off), `pair`, `devices`
 (list, disable, enable, mute, unmute, scope, revoke), `tokens` (create, list,
-revoke), `yolo`, `flood` (bare lists; `clear`), `mute`, `unmute`. Run `handup help COMMAND` or read the CLI reference for flags.
+revoke), `yolo`, `flood` (bare lists; `clear`), `mute`, `unmute`, `update` (replaces the binary; `--check` reports only). Run `handup help COMMAND` or read the CLI reference for flags.
 For config, prefer `handup config get KEY --json`, `set` and `unset` (all
 validated; invalid writes nothing) over hand edits, and run `handup config
 validate` after any hand edit. `config show --effective --json` lists every
@@ -86,17 +86,55 @@ and prints the URL and pairing hint. Already enabled means no restart;
 `handup remote off` turns the listener off without unpairing devices. On Windows,
 switching a running daemon asks for a manual restart. handup never changes your
 Tailscale configuration. Missing/disconnected Tailscale errors explain how to
-install or connect it.
+install or connect it. `handup remote tunnel <https-url> [--preview-url <https-url>]`
+(your own tunnel forwarding to `127.0.0.1:remote.port`, previews to
+`remote.preview_port`; a reverse proxy must append `X-Forwarded-For`) or
+`handup remote tunnel --quick` (a free Cloudflare quick tunnel run by the
+daemon with `cloudflared`, which handup finds on `PATH` or in the usual install
+folders; the URL changes on every daemon restart, so devices
+must pair again) reaches handup from the internet without Tailscale. Both print
+an exposure warning and ask y/N (`--yes` skips). Every new pairing in tunnel or
+direct mode posts a notice with the device IP and revoke command.
+`handup remote direct [--yes]` (automatic direct mode) reaches handup
+at `https://<public IP>` without Tailscale or a tunnel: it checks the LAN
+address, the router (NAT-PMP/PCP, else UPnP), the public IPv4 address and this
+computer's stable global IPv6 address. IPv4 through the router comes first;
+behind carrier-grade NAT, a second router or a router without port opening it
+uses the computer's own IPv6 address instead (`https://[<IPv6>]`, verified by
+an echo service from the same /64; IPv4 is still required, IPv6-only networks
+are unsupported) and refuses only when neither works (hinting at
+`handup remote tunnel --quick` or Tailscale). It shows the
+exposure warning plus a Certificate Transparency notice (the Let's Encrypt
+certificate makes the IP public), and asks y/N (`--yes` skips). It sets
+`remote.mode: direct` with `remote.direct.accept_risk`, `remote.direct.auto` and
+`remote.tls.enabled` true, clears `remote.bind`, `remote.public_url` and
+`remote.tls.cert`/`key`, restarts the daemon, and waits up to 3 minutes for the
+URL. The daemon listens on `::` (IPv4 too; `0.0.0.0` where IPv6 is off). Over
+IPv4 it forwards router ports 443 and `remote.preview_port` and renews the
+leases every 5 minutes; over IPv6 it asks the router (PCP) to let them in, best
+effort, and most home routers need an IPv6 firewall rule allowing TCP 443 and
+`remote.preview_port` to the computer. It renews the short-lived certificate at
+half-life and posts an inbox notice when the public IP changes (devices must
+pair again). Phones on the same Wi-Fi need router NAT loopback over IPv4; only
+clients with IPv6 can reach an IPv6 URL. A computer with its own public IP, or
+using IPv6, needs `remote.port` 443. A firewall on the computer must allow TCP
+`remote.port` and `remote.preview_port` or the certificate check fails (the
+command reminds). `handup remote off` removes the mappings; `handup remote
+tailscale` clears `remote.tls.enabled` and `remote.direct.auto`.
 
 With remote access off, `handup pair` on a terminal with Tailscale connected
 asks **Turn on remote access over Tailscale now? [Y/n]**; Enter or **y** enables
 it and continues pairing. With `--json`, no terminal or a declined prompt,
 it exits telling the human to run `handup remote tailscale` first. Without
-Tailscale, set it up or use `handup pair --relay` with a configured relay.
+Tailscale, set it up, use `handup remote tunnel --quick`, or use `handup pair --relay` with a configured relay.
 Agents never enable remote access or pair devices.
 
 `handup doctor` checks Tailscale and whether the tailnet port answers in its
-`remote` row, warning with a fix if missing/disconnected or nothing answers.
+`remote` row, warning with a fix if missing/disconnected or nothing answers;
+in tunnel mode the row always warns with the exposure notice, and quick-tunnel
+mode adds a `cloudflared` row (FAIL if not found) and a `tunnel` row (WARN until
+the daemon publishes the URL); in automatic direct mode the `remote` row warns and
+a `direct` row shows the setup status (`remote_status` in `GET /v1/ui-settings`, local only).
 With remote access off and Tailscale connected, doctor and the final
 `handup setup` hint suggest `handup remote tailscale`, then pairing. See
 [Remote access](references/docs/public/remote.md) for details.
@@ -149,6 +187,11 @@ Blocking `ask --wait` and `wait` exit codes. Nonblocking `ask`, `status` and `sh
 | 4 | error |
 | 5 | ran in the desktop app |
 | 6 | license required |
+| 7 | update needs a manual step |
+
+Exit 7 comes only from `handup update`: a newer release exists that handup
+does not install itself (package manager, Homebrew or the desktop app). Agents
+never run `handup update`; it replaces the binary and is the human's call.
 
 Human-only `delete` exits 0 when every ID was removed, or 4 for missing/invalid
 IDs, declined confirmation or failure. Missing IDs do not roll back found ones;
@@ -178,7 +221,7 @@ The reference tree is generated from canonical docs; do not hand-edit it.
 | Installation, missing prerequisites, an unlisted topic or the complete guide/schema inventory | [Offline reference index](references/index.md), then the relevant guide |
 | Binary/daemon setup and first request | [Getting started](references/docs/public/index.md) |
 | Installing compiled binaries/packages, platform availability (including the Windows beta), checksums, updates or uninstall | [Downloads](references/docs/public/downloads.md) |
-| Trial days left, activating/importing a license, exit 6 or `license_required` | [License and trial](references/docs/public/license.md) |
+| Trial days left, activating/importing a license, activation certificate errors (`UnknownIssuer`), exit 6 or `license_required` | [License and trial](references/docs/public/license.md) |
 | Printing agent instructions with the CLI, GitHub npx skill installation or supported agents | [Agent skill](references/docs/public/agents/skill.md) |
 | MCP setup, every tool argument, structured multi-question forms, polling or client timeouts | [MCP](references/docs/public/agents/mcp.md) |
 | Adding handup to an agent or harness without a dedicated guide (own agent loop, SDK app, framework, remote HTTP) | [Any agent or custom harness](references/docs/public/agents/custom.md) |

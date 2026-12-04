@@ -68,9 +68,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # The daemon refuses data, state and socket dirs others can read.
+          h="$RUNNER_TEMP/handup"
+          mkdir "$h" && chmod 700 "$h"
           {
-            echo "HANDUP_CONFIG=$RUNNER_TEMP/no-config.yaml"
-            echo "HANDUP_SOCKET=$RUNNER_TEMP/handup.sock"
+            echo "H=$h"
+            echo "HANDUP_CONFIG=$h/no-config.yaml"
+            echo "HANDUP_SOCKET=$h/handup.sock"
           } >> "$GITHUB_ENV"
           "$RUNNER_TEMP/bin/handup" version --plain
           security default-keychain
@@ -109,7 +113,7 @@ jobs:
           expect() { [ "$2" = "$3" ] || { echo "::error::$1: expected $3, got ${2:-nothing}"; exit 1; }; echo "ok: $1 ($2)"; }
 
           # 1. First run: the trial starts and the daemon records it in the Keychain.
-          start handup "$RUNNER_TEMP/run1"
+          start handup "$H/run1"
           s1=$(trial_start)
           expect "Keychain item after the first run" "$(keychain_start)" "$s1"
           id=$(handup ask --title "mac-smoke" --summary "CI round trip" --agent mac-smoke --json | jq -r .id)
@@ -126,7 +130,7 @@ jobs:
           security add-generic-password -s "$SERVICE" -a "$s0" -w unused
           cp "$RUNNER_TEMP/bin/handup" "$RUNNER_TEMP/handup-updated"
           codesign -f -s - -i dev.handup.smoke "$RUNNER_TEMP/handup-updated"
-          start "$RUNNER_TEMP/handup-updated" "$RUNNER_TEMP/run2"
+          start "$RUNNER_TEMP/handup-updated" "$H/run2"
           s=$(trial_start)
           expect "trial start read from the Keychain by an updated binary" "$s" "$s0"
           expect "data dir trial file restored" "$(cat "$HANDUP_DATA_DIR/trial-start")" "$s0"
@@ -135,7 +139,7 @@ jobs:
           # 3. No Keychain item and empty data/state dirs: the hidden marker files
           # still hold the start, and the Keychain copy is written back.
           while security delete-generic-password -s "$SERVICE" > /dev/null 2>&1; do :; done
-          start handup "$RUNNER_TEMP/run3"
+          start handup "$H/run3"
           s=$(trial_start)
           expect "trial start from the hidden marker files" "$s" "$s0"
           expect "Keychain item written back" "$(keychain_start)" "$s0"

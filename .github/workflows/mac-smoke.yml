@@ -86,6 +86,7 @@ jobs:
           start() {
             export HANDUP_DATA_DIR="$2/data" HANDUP_STATE_DIR="$2/state"
             mkdir -p "$HANDUP_DATA_DIR" "$HANDUP_STATE_DIR"
+            chmod 700 "$HANDUP_DATA_DIR" "$HANDUP_STATE_DIR"
             local t0=$SECONDS
             "$1" serve > "$2/daemon.log" 2>&1 &
             pid=$!

@@ -1,0 +1,145 @@
+# Builds the handup CLI from any ref of the private build repo on a free macOS
+# runner, as a release build (license enforcement compiled in), and smoke-tests
+# it before a release: the daemon, an approve round trip, and the trial start's
+# copies in the macOS Keychain and the hidden marker files.
+# The private source is checked out only inside the job (read-only deploy key);
+# nothing from it is committed, cached, logged or uploaded, and it is deleted
+# before the binary runs. Started only by maintainers (workflow_dispatch).
+name: mac-smoke
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of gethandup/handup-build (e.g. smoke/dev)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: mac-smoke-${{ inputs.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: release-build
+    env:
+      NO_COLOR: "1"
+      SERVICE: dev.gethandup.trial
+    steps:
+      - name: Check ref
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ $REF =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::ref may hold only letters, digits, . _ / -"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: gethandup/handup-build
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.HANDUP_BUILD_DEPLOY_KEY }}
+          persist-credentials: false
+          path: src
+      - name: Build the release CLI
+        timeout-minutes: 45
+        working-directory: src
+        env:
+          CARGO_TERM_COLOR: never
+          HANDUP_LICENSE_ENFORCED: "1"
+          HANDUP_DEV_BUILD: ""
+          GGML_NATIVE: "OFF"
+        run: |
+          echo "commit $(git rev-parse --short HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          rustup update stable --no-self-update && rustup default stable
+          log="$RUNNER_TEMP/build.log"
+          if ! cargo build --locked --release -p handup > "$log" 2>&1; then
+            # Error headlines only: no source snippets or file contents.
+            grep -E '^error(\[E[0-9]+\])?: ' "$log" | cut -c1-200 | head -20
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp target/release/handup "$RUNNER_TEMP/bin/handup"
+      - name: Remove source
+        if: always()
+        run: rm -rf src
+      - name: Prepare
+        run: |
+          set -euo pipefail
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          {
+            echo "HANDUP_CONFIG=$RUNNER_TEMP/no-config.yaml"
+            echo "HANDUP_SOCKET=$RUNNER_TEMP/handup.sock"
+          } >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/bin/handup" version --plain
+          security default-keychain
+          if security find-generic-password -s "$SERVICE" > /dev/null 2>&1; then
+            echo "::error::the runner already holds a $SERVICE Keychain item"; exit 1
+          fi
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          day=86400000
+          pid=""
+          # start <bin> <dir>: serve with fresh data/state dirs; prints seconds until ready.
+          start() {
+            export HANDUP_DATA_DIR="$2/data" HANDUP_STATE_DIR="$2/state"
+            mkdir -p "$HANDUP_DATA_DIR" "$HANDUP_STATE_DIR"
+            local t0=$SECONDS
+            "$1" serve > "$2/daemon.log" 2>&1 &
+            pid=$!
+            for _ in $(seq 1 30); do
+              if handup ls > /dev/null 2>&1; then echo "daemon ready in $((SECONDS - t0)) s ($2)"; return 0; fi
+              sleep 1
+            done
+            echo "::error::daemon did not become ready"; cat "$2/daemon.log"; exit 1
+          }
+          stop() { kill "$pid"; wait "$pid" 2> /dev/null || true; rm -f "$HANDUP_SOCKET"; }
+          trial_start() {
+            handup license status --json > "$RUNNER_TEMP/license.json"
+            jq -e '.enforced == true and .state == "trial"' "$RUNNER_TEMP/license.json" > /dev/null \
+              || { echo "::error::not an enforcing trial build"; cat "$RUNNER_TEMP/license.json"; exit 1; }
+            echo $(( $(jq -r .trial_ends_at "$RUNNER_TEMP/license.json") - 14 * day ))
+          }
+          keychain_start() {
+            security find-generic-password -s "$SERVICE" 2> /dev/null | sed -n 's/^ *"acct"<blob>="\([0-9]*\)"$/\1/p'
+          }
+          expect() { [ "$2" = "$3" ] || { echo "::error::$1: expected $3, got ${2:-nothing}"; exit 1; }; echo "ok: $1 ($2)"; }
+
+          # 1. First run: the trial starts and the daemon records it in the Keychain.
+          start handup "$RUNNER_TEMP/run1"
+          s1=$(trial_start)
+          expect "Keychain item after the first run" "$(keychain_start)" "$s1"
+          id=$(handup ask --title "mac-smoke" --summary "CI round trip" --agent mac-smoke --json | jq -r .id)
+          handup approve "$id" -m "approved by mac-smoke" --json > /dev/null
+          expect "request status" "$(handup status "$id" --json | jq -r .status)" approved
+          stop
+
+          # 2. An update: a binary with another signature, and a Keychain item it
+          # did not create, holding an earlier start. It must read the item without
+          # a prompt (keychain UI is off, so a prompt would fail the read) and adopt
+          # it, with the data and state dirs empty.
+          s0=$((s1 - 3 * day))
+          security delete-generic-password -s "$SERVICE" > /dev/null
+          security add-generic-password -s "$SERVICE" -a "$s0" -w unused
+          cp "$RUNNER_TEMP/bin/handup" "$RUNNER_TEMP/handup-updated"
+          codesign -f -s - -i dev.handup.smoke "$RUNNER_TEMP/handup-updated"
+          start "$RUNNER_TEMP/handup-updated" "$RUNNER_TEMP/run2"
+          s=$(trial_start)
+          expect "trial start read from the Keychain by an updated binary" "$s" "$s0"
+          expect "data dir trial file restored" "$(cat "$HANDUP_DATA_DIR/trial-start")" "$s0"
+          stop
+
+          # 3. No Keychain item and empty data/state dirs: the hidden marker files
+          # still hold the start, and the Keychain copy is written back.
+          while security delete-generic-password -s "$SERVICE" > /dev/null 2>&1; do :; done
+          start handup "$RUNNER_TEMP/run3"
+          s=$(trial_start)
+          expect "trial start from the hidden marker files" "$s" "$s0"
+          expect "Keychain item written back" "$(keychain_start)" "$s0"
+          stop
+          echo "- Keychain and hidden-marker trial checks passed; request $id approved" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove Keychain items
+        if: always()
+        run: while security delete-generic-password -s "$SERVICE" > /dev/null 2>&1; do :; done

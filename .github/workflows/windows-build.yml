@@ -77,7 +77,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           command -v make > /dev/null || choco install make -y --no-progress > /dev/null
           curl -fsSL -o "$RUNNER_TEMP/binstall.zip" "https://github.com/cargo-bins/cargo-binstall/releases/download/v$CARGO_BINSTALL_VERSION/cargo-binstall-x86_64-pc-windows-msvc.zip"
-          unzip -q -d "$RUNNER_TEMP/bin" "$RUNNER_TEMP/binstall.zip" cargo-binstall.exe
+          7z e -y -o"$RUNNER_TEMP/bin" "$RUNNER_TEMP/binstall.zip" cargo-binstall.exe > /dev/null
           "$RUNNER_TEMP/bin/cargo-binstall.exe" -y --force --locked --disable-strategies compile "tauri-cli@$TAURI_CLI_VERSION" > /dev/null
           command -v make 7z
       - name: Build

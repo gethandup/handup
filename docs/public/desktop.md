@@ -108,6 +108,19 @@ or a paired device with **Can decide** access; view-only devices cannot delete.
 See [CLI delete](cli.md#delete-specific-requests) and the
 [HTTP endpoint](cli.md#delete-requests).
 
+## Session details
+
+Click the agent chip on the preview card (its **Source** tab, in **Compact**
+density) or the agent line in the **Comfortable** header to see who is asking:
+the agent, its model (for example `anthropic/claude-opus-5-5`), reasoning
+effort, session name, and session ID with a copy button. It also shows how many
+requests that session has sent, how many are still pending, and when the first
+and latest arrived. Fields the agent did not send are left out. Agents send
+model and effort through the omp extension, Codex hooks, MCP tools and
+`handup ask`/`handup notify --model --effort`; all of it is self-declared and
+unverified, except the integration name on a token. The counts come from
+[`GET /v1/sessions/summary`](cli.md#previews-and-limits).
+
 ## Run a command
 
 Run is offered only for a request with exactly one command preview and one
@@ -246,7 +259,7 @@ capture; `Tab` leaves it. A taken key is refused inline, naming the other action
 change that action first or choose another key. **Reset** restores one changed
 row (unless its default is now taken); **Reset all** restores every default.
 `Esc`, `Enter`, arrows (including Shift+arrows), `g g`, `Home`/`End`,
-`Space`, `Tab`, `1`–`9`, `Backspace`, `[`/`]`, `{`/`}`, and `Ctrl+Enter`/`⌘+Enter` are built in and cannot be
+`Space`, `Tab`, `1`–`9`, `Backspace`, `[`/`]`, `{`/`}`, `Ctrl+Enter`/`⌘+Enter` and the zoom keys are built in and cannot be
 remapped. `g` and `Home` stay reserved for the first request; `End` stays
 reserved for the last even if you change `Shift+G`. Home/End also move to the
 first/last answer while choosing a question's answers.
@@ -281,7 +294,7 @@ and view-only devices show a read-only list. You can also use
 | `f` | Focus a question's reply box, else the feedback box (`Esc` leaves it; Enter inside it is a newline, `Ctrl+Enter` sends) |
 | `r` | Run / Run as admin (desktop app, eligible command requests) |
 | `u` | Undo the newest decision still waiting to be sent; press again for the one before |
-| `Enter` | On a question, submit once every question is answered (a question's only choice, such as OK, counts as answered, so an OK-or-reply question submits without typing); otherwise step into the first open question's answers (`↑`/`↓` or `j`/`k` move, `Space` or `Enter` chooses, `Tab` goes to the next field, `Esc` returns to the list). Enter never moves into a reply box: press `f`. On a notice, OK; otherwise like `o` |
+| `Enter` | On a question, submit once every question is answered (a question's only choice, such as OK, counts as answered, so an OK-or-reply question submits without typing); otherwise step into the first open question's answers (`↑`/`↓` or `j`/`k` move, `Space` chooses, `Enter` chooses ordinary options but inspects [file choices](#file-choices), `Tab` goes to the next field, `Esc` returns to the list). Enter never moves into a reply box: press `f`. On a notice, OK; otherwise like `o` |
 | `o` | Open the file on screen in its default app (in a file bundle, the file picked in the list); an inline text, Markdown, code, diff, JSON or HTML preview opens as a temporary copy |
 | `[` / `]` | Previous / next file within a file bundle or multi-file diff; otherwise previous / next preview (also in History; wraps) |
 | `{` / `}` | Previous / next preview, even when the current preview has several files (also in History; wraps) |
@@ -290,6 +303,7 @@ and view-only devices show a read-only list. You can also use
 | `PageDown` / `PageUp` | Scroll the request on screen down / up a screen (also in History) |
 | `p` | Widen the preview (hide the list); `p` or `Esc` to go back |
 | `t` | Toggle light/dark theme |
+| `Ctrl+=` or `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset to 100% (`⌘` on macOS; works anywhere, even while typing; built in) |
 | `m` | Devices (desktop app) |
 | `?` | Show the shortcuts (the sheet also links **Report a bug**) |
 
@@ -335,7 +349,7 @@ summary with **OK** and **Dismiss** actions, which send no reply.
 header opens a dialog with collapsible **Appearance**, **Decisions**, **Sync**,
 **Read aloud**, [**Dictation**](#dictation), [**Storage**](#storage), [**License**](license.md), **Test**, **Keyboard shortcuts**,
 [**Help & feedback**](index.md#report-a-bug-or-request-a-feature), [**Updates**](#updates) and **About** groups. **Appearance** sets the theme (System,
-Light, Dark), color palette, density, and layout. **Decisions** holds the undo
+Light, Dark), color palette, density, layout, and zoom. **Decisions** holds the undo
 window, approve button side, **Swipe cards** on narrow screens (on by default),
 and the desktop-only **Focus on new requests** switch and **Show output after Run**.
 **Sync** holds **Resync while open** (Off, 10s, 15s, 30s, 1m, 5m; default
@@ -345,6 +359,10 @@ quietly refetches its queue on that timer in case a live update was missed.
 **About** lists the app version, commit, build date, platform, the daemon's
 version and commit (or **unreachable**), and the license state; **Copy** puts
 all of it on the clipboard as plain text for a bug report.
+**Report a bug** attaches the daemon's redacted diagnostics to the support page,
+unticked: they are sent only if you tick **Include diagnostics** there. If the
+app crashes, the daemon asks at its next start whether to send the crash report;
+see [crash reports and diagnostics](cli.md#crash-reports-and-diagnostics).
 **Keyboard shortcuts** lets you edit the [keys](#keys) this device can use when
 connected locally or with `decide` scope and using a fine pointer. On touch/coarse-pointer
 or view-only devices it is read-only; touch screens also list the gestures:
@@ -359,12 +377,17 @@ preview of each choice: **Compact** (default) shows expiry, agent, and location
 as small tabs on the preview, **Comfortable** shows them in a roomy header, and
 **Ultra-compact** also trims list rows and headers. The risk badge always sits
 in the request header. Density applies inside every layout. Theme, palette,
-density, layout, pane sizes, undo window, Approve button side and resync timer are saved per device.
+density, layout, zoom, pane sizes, undo window, Approve button side and resync timer are saved per device.
+
+**Zoom** (**Settings → Appearance → Zoom**, or `Ctrl+=` / `Ctrl+-` / `Ctrl+0`,
+`⌘` on macOS) scales text, previews, images and HTML previews together, in 10%
+steps from 70% to 200%. **−**, **+** and **Reset** do the same as the keys. It
+is saved on this device and never sent to the daemon.
 
 **Settings → Appearance → Layout** opens its own page with a preview of each choice:
 
 - **Split** (default): the list sits beside the request in windows at least
-  56rem (896px) wide. Narrower windows, such as one tiled to half the screen,
+  56rem (896px at 100% zoom) wide; zooming in raises that, so a narrow window at large zoom switches to one pane. Narrower windows, such as one tiled to half the screen,
   work like phones: open a request from the list, then go back to the list.
   History works the same way.
 - **Stacked**: the list sits above the request, including on phones.
@@ -385,6 +408,21 @@ request titles wrap to two lines, preview tabs scroll sideways (arrows and edge
 fades show when tabs overflow; wheel or drag to scroll), the files and
 diff file lists sit above the content, and diffs start unified (switch to split
 with the toggle) when the preview is under 768px.
+
+A request title that doesn't fit (one line in a wide pane, two in a narrow one)
+ends in "…": click it to show the whole title, click again to collapse it.
+Hover any title, in the list or the request view, to see it in full as a
+tooltip. On a phone, tap the title.
+
+A request with one preview shows no tab: a single header row carries the
+file's title, type and size, plus **Raw** (where available), **Open**,
+**Download** and **Copy**. With several previews the tabs stay, and the row
+under them shows the **n of N** counter instead of repeating the name. **Copy**
+(also on each file of a bundle) copies the absolute path, the path relative to
+the request's repo or folder (else `~/`), the file name, the contents of text
+files, the rendered text of Markdown and HTML, a `file://` URL, and the request
+ID; the web inbox adds a link to the request. Path entries appear only for
+previews the agent sent from a file.
 
 Previews and multi-file bundles/diffs also have **Previous** / **Next** buttons
 around an **n of N** counter. They wrap at either end. Use `[` / `]` for files
@@ -641,10 +679,13 @@ the cleanup then starts at once.
 their audit events and files) or **Files only** (decisions and the audit log
 stay). **Older than** offers **1 day**, **1 week**, **1 month** or **3 months**
 (counted from when each request was resolved), **Keep newest 100** (requests
-only: every resolved request except the newest 100), or **All**. Options that
-would delete nothing are disabled with the reason, for example "Nothing was
+only), or **All**. Enter an exact **Agent** name or **Session** ID, or choose a
+**Request kind** (Approval, Question or Notice) to narrow this cleanup. All
+selected filters apply together. **Keep newest 100** keeps the newest 100
+matching resolved requests. Options ruled out by the computer's total resolved
+count or oldest resolution are disabled with the reason, for example "Nothing was
 resolved more than 1 week ago."; **All** always stays. **Review cleanup** shows
-an inline estimate that names where it deletes ("Delete on this computer: 12
+an inline estimate for the selected filters that names where it deletes ("Delete on this computer: 12
 requests …", approximate size) with **Delete** and **Cancel**. Pending requests
 always stay. The cleanup runs in the background on the daemon: a progress bar
 shows what was removed, then "Compacting the database…" while freed space
@@ -708,12 +749,39 @@ windowrule = float, title:^(handup: next request)$
 
 ## Previews
 
+Multiple attachments made up entirely of images, audio, video, PDFs, generic
+files or text, Markdown, JSON and code files with paths open in an overview.
+Images form a gallery; audio clips have inline
+players. Starting a clip pauses the previous one. Use **Detailed view** for
+the regular preview controls and **Show all files** to return. Browsing
+attachments doesn't answer a question.
+
+### File choices
+
+On a [file question](cli.md#file-questions), click the thumbnail or label to
+select a choice, including all files grouped under that label. **Expand**
+opens one file without selecting it. Compare shows alternatives side by side
+where space permits. **Submit** sends your selection.
+
+With a choice focused:
+
+- Move with arrows or `h`/`j`/`k`/`l`; `g`/`G` or `Home`/`End` jump to first/last.
+- `Enter` inspects the first file or plays/pauses media. In an audio-only
+  list (not compare), `←`/`→` or `h`/`l` seek five seconds in a loaded player.
+- `Space` chooses or toggles; `1`–`9` pick by number. In the expanded view,
+  `←`/`→` or `h`/`l` browse files, **Select** chooses the current file's
+  group, and `Esc` closes the view. Playback controls keep their own keys.
+
+### Individual previews
+
 Image previews keep preview navigation (when there is more than one preview),
 the file title, **Open** / **Download**, and image size controls in one row when
-the preview pane is wide enough. In narrow panes, the size controls stay visible
+the preview pane is wide enough. In narrow panes, the size controls sit
 over the bottom-right of the image, without hovering. **Fit** fits the image to
 the pane; **−** / **+** zoom out or in, and the percentage button returns to the
-selected scale (100% initially). Images inside file bundles use the same
+selected scale (100% initially). **×** hides the size controls and returns to
+Fit; a small magnifier button brings them back. The choice is saved on this
+device; touch screens start with them hidden. Images inside file bundles use the same
 controls with one set of file actions, not a second file toolbar.
 
 HTML previews load from a separate `handup-preview:` origin inside a sandboxed

@@ -14,7 +14,9 @@ message, and whether a later reply can wake the agent.
 
 Everything here is opt-in. handup never sends turn-end notices by default:
 omp's and Claude Code's built-in notices stay off until you turn them on, and
-every other harness needs a hook you add yourself.
+other harnesses need a hook for automatic notices. In [Hermes Agent](hermes.md),
+send a notice explicitly and start a background terminal job if a reply
+should wake the chat. A dismissal can also trigger completion.
 
 | Harness | End-of-turn event | Final-text field | Can a later reply wake it? |
 | --- | --- | --- | --- |
@@ -33,16 +35,18 @@ upgrade.
 
 - Post with `handup ask --kind info` and never `--wait`: a notice needs no
   decision. Put the message in `--summary` under a one-line `--title`.
-- Pass the harness's session id as `--session` and the harness name as
-  `--agent`. Replies are routed by session.
+- Pass the hook event's session ID as `--session` and the harness name as
+  `--agent`. These take precedence over the [CLI environment defaults](../cli.md#request-source).
 - Hook stdout belongs to the harness (it may be parsed as JSON or shown to the
   model). Send handup's own output to `/dev/null`.
 - The daemon must be running. If it is not, `handup ask` fails, the scripts
   below ignore it, and the agent carries on.
-- A reply is claimed once, by the first consumer: the hooks below, the
-  [MCP server](mcp.md#notice-replies), or your own `POST /v1/notice-replies`
-  call with `{"session": "..."}` ([custom harness](custom.md)). Each returned
-  item has `id`, `title` and `feedback`.
+- A session claim returns replies only for notices with that exact
+  `source.session`. A notice without a session can be claimed by its request
+  ID. Each reply is delivered once across the hooks, the
+  [MCP server](mcp.md#notice-replies) and other
+  [notice-replies API consumers](custom.md). A `POST /v1/notice-replies`
+  with `{"session": "..."}` returns items with `id`, `title` and `feedback`.
 
 The scripts use POSIX `sh` and `jq`. Like omp, they title the notice with the
 first non-empty line of the message without Markdown markers (at most 120
@@ -188,6 +192,10 @@ automatic follow-ups. Once the hook returns, a later reply cannot wake Cursor.
 
 ## Gemini CLI
 
+When Gemini's shell tool exports `GEMINI_SESSION_ID`, CLI requests use it
+as the session and `gemini` as the agent. Compare it with the hook's
+`session_id` before relying on shell detection in your version.
+
 Add an `AfterAgent` hook to `.gemini/settings.json` (or
 `~/.gemini/settings.json`). It fires once per turn after the final response,
 with the text in `prompt_response`. Hook timeouts are in **milliseconds**
@@ -215,6 +223,16 @@ as a new prompt; there is no wake after the hook returns. These are Gemini CLI
 contracts; Antigravity CLI was not checked.
 
 ## opencode
+
+For replies to explicit notices and decisions, use the [OpenCode 2 plugin](mcp.md#opencode).
+The separate example below is for posting a notice automatically at turn end.
+
+OpenCode sets `OPENCODE_SESSION_ID` in its shell. Whether that value matches
+the `session.idle` event's `sessionID` still needs live verification. A plugin
+can pass the event ID directly with `--agent opencode --session "$id"`.
+If `OPENCODE` or `OPENCODE_PID` is set but the session ID is missing or blank,
+automatic detection leaves the agent and session unset.
+`OPENCODE_WORKSPACE_ID` identifies the workspace.
 
 opencode has no shell hook: a plugin listens for `session.idle`, which carries
 the session id but not the final text. For opencode V1, save as

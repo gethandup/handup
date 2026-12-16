@@ -183,7 +183,7 @@ use.
 
 | Scope | Can |
 | --- | --- |
-| `view` | List and show requests, browse decision history and each request's audit trail, see storage usage, cleanup estimates and progress (`GET /v1/storage*`), see the [license](license.md) state (`GET /v1/license`), fetch blobs and previews, see YOLO mode and the shared [Auto-handled read watermark](cli.md#auto-handled-read-state) (`GET /v1/auto-read`), see [flooding sources and mutes](rules.md#floods-and-mutes) (`GET /v1/floods`, `GET /v1/mutes`), and receive live events (including `auto_read.changed`). The web UI is read-only. The global audit log (`/v1/log`) stays local |
+| `view` | List and show requests, browse decision history and each request's audit trail, see storage usage, cleanup estimates and progress (`GET /v1/storage*`), see the [license](license.md) state (`GET /v1/license`), fetch blobs and previews, see YOLO mode and the shared [Auto-handled read watermark](cli.md#auto-handled-read-state) (`GET /v1/auto-read`), see [flooding sources and mutes](rules.md#floods-and-mutes) (`GET /v1/floods`, `GET /v1/mutes`), read a session's request counts (`GET /v1/sessions/summary`), and receive live events (including `auto_read.changed`). The web UI is read-only. The global audit log (`/v1/log`) stays local |
 | `decide` | Everything `view` can, plus approve, deny, answer, cancel, [permanently delete requests](cli.md#delete-requests) (`POST /v1/requests/delete`), mark Auto-handled decisions read across devices (`PUT /v1/auto-read`), stop a command running in the desktop app (`POST /v1/requests/{id}/run/stop`), send server-built test requests/questions (`POST /v1/requests/test`), change [YOLO mode](rules.md#yolo-mode), clear a flooding source and add or remove mutes (`POST /v1/floods/dismiss`, `POST`/`DELETE /v1/mutes`, `DELETE /v1/mutes/{id}`), replace [keyboard shortcut overrides](cli.md#shortcut-api) (`PUT /v1/keys`), activate, import or remove the computer's license (`PUT`/`DELETE /v1/license`), and clean up storage or change history retention (`POST /v1/storage/cleanup`, its cancel, `PUT /v1/storage/retention`; the daemon log names the device) |
 | `submit` | Create requests and upload blobs; show, wait for, and cancel only requests created by that token. Never decide, delete requests, list, send synthetic tests, change shortcuts, read/change YOLO mode, read/change Auto-handled read state, or read/change floods and mutes. See [integration tokens](integrations/tokens.md) |
 
@@ -316,12 +316,17 @@ In the feedback/reply box, `Ctrl+Enter` (`⌘+Enter` on macOS) sends **Approve**
 with feedback, or **OK** with a notice reply; plain Enter inserts a newline.
 See [desktop keys](desktop.md#keys) for the full shortcut table.
 **Settings → Appearance → Layout**, beside **Density**, opens a page with previews: **Split**
-(default) puts the list beside the request in windows at least 56rem (896px)
+(default) puts the list beside the request in windows at least 56rem (896px at 100% zoom)
 wide, or shows list then request on phones and narrower windows; **Stacked** puts the list above the request on any screen; **Focus**
 shows one request at a time; **Rail** uses an icon column with risk dots on
 desktop or a horizontal chip strip on phones. Focus and Rail offer **‹ ›**,
 **N of M**, and **Queue** to open the full list sheet; desktop Focus also shows
 **Next: title**. Density applies inside every layout.
+
+**Settings → Appearance → Zoom** (**−**, **+**, **Reset**) or `Ctrl+=` / `Ctrl+-` /
+`Ctrl+0` (`⌘` on macOS) scales text, previews and images in 10% steps from 70% to
+200%. Zooming in raises the Split width needed, so a narrow window at large zoom
+shows one pane. Zoom saves per browser, like layout, and is never sent to the daemon.
 
 Drag the Split or Stacked divider with a mouse or touch to resize, including
 on phones. Arrow keys adjust a focused divider; double-click, double-tap, or

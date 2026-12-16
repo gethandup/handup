@@ -104,7 +104,7 @@ sudo apt install ./handup_*.deb
 Download `handup-<version>-1.x86_64.rpm` (or `.aarch64.rpm`), then:
 
 ```sh
-sudo dnf install ./handup-*.rpm
+sudo dnf install ./handup-[0-9]*-1.*.rpm
 ```
 
 ### Alpine
@@ -296,8 +296,9 @@ These Windows bugs are fixed for the next release. Until you can upgrade:
 ## Android
 
 Download `handup-android_<version>_arm64.apk` on the phone, allow your browser
-to install unknown apps when Android asks, and open it. Pair it with
-`handup pair` on the computer. The app then updates itself; see
+to install unknown apps when Android asks, and open it. To pair it, turn on
+remote access on the computer with `handup remote tailscale`, then run
+`handup pair`. The app then updates itself; see
 [Updates](#updates) and [mobile](mobile.md#install-android).
 
 ## Self-hosted relay
@@ -391,6 +392,8 @@ failed automatic update gives one notice per failed version; the details are in
 **Settings → Updates** and `handup doctor`. After an app update, a **What's
 new** card shows the release notes. Turn the daemon's check off with
 `handup config set updates.check false`; see [privacy](https://gethandup.dev/privacy).
+Crash reports are separate and opt-in: the daemon asks before sending one
+(`crash_reports.auto_send`, off by default).
 
 After updating the binary by hand (`handup update` already restarts the
 daemon's user service):

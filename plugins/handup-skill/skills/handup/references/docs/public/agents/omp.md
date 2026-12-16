@@ -41,12 +41,20 @@ The installer embeds the reviewed repository source `integrations/omp/handup.ts`
 
 ### Behavior and fallback
 
+In omp's Bash tool, a plain `handup notify --title "Build complete"` or
+`handup ask` records agent `omp` and the session from `PI_SESSION_ID`,
+so a session-scoped reply claim can find the notice.
+
 The default filter gates `bash,python,edit,write,notebook,apply_patch,notebook_edit`. Choose the gated tool names (exact omp names) with `handup config set integrations.omp.tools '[bash, edit, write]'`; `[]` gates nothing, leaving only the question bridge, and `handup config unset integrations.omp.tools` restores the default. The extension reads the setting through `handup config get` when omp loads it, so restart omp after changing it. A `HANDUP_OMP_TOOLS` environment variable (comma-separated) overrides the setting for one omp process. If handup is not on `PATH` or its config is unreadable, the default list applies. Read tools remain ungated by default. Include every write/exec tool you use, including custom tools. Bash shows an exact command preview; old/new text edits show a diff, and other edits show JSON. Requests carry agent `omp`, session ID, cwd and tool name. The extension never executes the proposed action itself.
 The bridge also sends the session manager's current display name
 (`getSessionName()`) as optional `source.session_title`. Titles are display-only;
-session-scoped allow rules continue to match the stable session ID.
+session-scoped allow rules continue to match the stable session ID. Every request
+also carries the session's model (`provider/id`) as `source.model` and the thinking
+level as `source.effort`, shown in the [session details](../desktop.md#session-details).
+Against an older daemon that rejects those two fields, the extension resends the
+request without them.
 
-With a UI, handup races the native Approve/Deny select: the first answer wins, the losing native dialog is aborted or the pending handup request is cancelled. Approve returns no block. Deny, expiry, cancellation, or a handup error blocks with human feedback or a safe reason, visible to the model. With the daemon unreachable, a license required answer (HTTP 402), or presence routing to the keyboard, only the native select is used; with no UI (including `-p`) the action blocks. No fallback ever automatically approves, and the extension does not auto-start the daemon.
+With a UI, handup races the native Approve/Deny select: the first answer wins, the losing native dialog is aborted or the pending handup request is cancelled. Approve returns no block. Deny, expiry, cancellation, or a handup error blocks with human feedback or a safe reason, visible to the model. During a daemon restart, the extension retries reads and decision waits for up to a minute. It also retries submitting a request if the connection failed before delivery. If the daemon accepted the connection and the response was lost, check the queue before submitting again. With the daemon still unreachable, a license required answer (HTTP 402), or presence routing to the keyboard, only the native select is used; with no UI (including `-p`) the action blocks. No fallback ever automatically approves, and the extension does not auto-start the daemon.
 
 Desktop **Run** is an exception to ordinary approval: `run_result` means the
 command was already attempted, so the extension blocks the original tool call
@@ -59,13 +67,17 @@ The extension also wraps `ctx.ui.askDialog` where available. Questions race the 
 ### Decision push
 
 With the extension loaded, pending requests created by this session through MCP `request_approval` / `ask_question` (including `wait=false` and harness-mounted tools) or non-blocking `handup ask` CLI output are watched over the local socket. A human decision sends one visible `handup-decision` message containing the title, status, selected option, feedback and question answers. It wakes an idle agent or steers an active turn; there is no need for another human message.
-For ids it is actually watching, the extension adds a trusted `handup push active` instruction through omp's `additionalContext` channel, leaving the tool result unchanged. It names those ids and tells the agent to end its turn rather than call `wait_requests`, `check_request` or start a background `handup wait`. The note also marks `wait_requests` results whose pending ids already have watchers; unwatched ids get no push promise. After a session switch, follow the server's waiting guidance for recovered ids.
+For ids it is actually watching, the extension adds a trusted `handup push active` instruction through omp's `additionalContext` channel, leaving the tool result unchanged. It names those ids and tells the agent to end its turn rather than call `wait_requests`, `check_request` or start a background `handup wait`. The note also marks `wait_requests` results whose pending ids already have watchers; unwatched ids get no push promise. After a session switch, ids the new session still has pending are watched again; follow the server's waiting guidance for any others.
 For desktop Run decisions, the pushed message also includes the run summary
 and tells the agent not to run the command again.
 
 Info notices from MCP `notify` or `handup ask --kind info` are watched the same way, but push only a non-empty human reply: one visible `handup-notice-reply` message, `Reply from the human to your notice TITLE: FEEDBACK`, which wakes or steers the agent. An OK or Dismiss without a reply pushes nothing. Each reply is delivered once; if the [MCP server](mcp.md#notice-replies) already handed it to the agent in a later tool result, the extension stays silent.
 
-If a tool result already showed the final state (for example `check_request`, `wait_requests`, `handup wait`, `handup status`, or a blocking MCP call), the extension suppresses that push. Its own approval gates and question-dialog races remain inline and never push. Watchers stop on session switch/branch, shutdown or abort, retry daemon failures with backoff, and silently stop when a request is gone. Only requests observed in the current session are tracked; installing MCP alone does not enable push.
+If a tool result already showed the final state (for example `check_request`, `wait_requests`, `handup wait`, `handup status`, or a blocking MCP call), the extension suppresses that push. Its own approval gates and question-dialog races remain inline and never push. Watchers survive Esc (aborting a turn does not cancel requests the agent created), retry daemon failures with backoff, and silently stop when a request is gone. On start, resume (including after an omp or computer restart), switch and branch, the extension watches the session's pending requests again, except tool-call gates and ask-tool questions, and delivers notice replies the human typed while no omp ran for that session. A CLI `handup notify`/`ask` whose output shows no id (for example piped to `jq -r .id`) is watched too: the CLI tags it with omp's `PI_SESSION_ID`, and only requests created during that bash call are picked up. Shutdown stops all watchers; installing MCP alone does not enable push.
+
+If the daemon socket is missing before submission, the extension retries for
+up to a minute, including on Bun. It does not retry a lost submission response:
+the request may already be in the inbox. Check there before asking again.
 
 ### Turn-end notices
 

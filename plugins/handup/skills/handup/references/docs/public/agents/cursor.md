@@ -17,6 +17,11 @@ Cursor marketplace listing yet; use the commands above.
 
 The installer safely merges the handup stdio server (command handup, args ["mcp"]) into ~/.cursor/mcp.json, backing up before changes. Other servers and keys remain. Reapplying is idempotent; `handup integrate mcp --client cursor --uninstall` removes only handup. Existing conflicting handup entries are not overwritten.
 
+When Cursor's shell exports `CURSOR_AGENT_CHAT_ID`, `handup ask` and
+`handup notify` use it as the session and `cursor` as the agent. Check
+the ID against the stop hook's `conversation_id` in your version, or
+pass `--session` explicitly.
+
 Restart Cursor and enable handup under Customize. Cursor may ask before MCP calls.
 
 Ask before destructive/irreversible actions, external publication or messages, costly resource use, credential changes/access, or ambiguous intent. Include the exact proposed action and its effects. Do not execute while pending. Only approved/answered permits the approved action; bind execution to content_hash and re-request if the action changes. A deny is a normal human answer, not a transport error. Read feedback, stop, and revise only when requested. Never retry the same request or treat expired, cancelled, or error as permission.

@@ -35,14 +35,28 @@ change them to make your requests pass, even when a command is available to you:
 
 ## MCP
 
+**[Hermes Agent](references/docs/public/agents/hermes.md):** `handup integrate hermes` adds MCP only
+in `~/.hermes/config.yaml`. Read `HERMES_SESSION_ID` in this turn's terminal and
+pass its exact value as `session` on every MCP approval, question and notice.
+The shared server never reuses a session or appends replies. CLI `ask` and
+`notify` with `--agent hermes` read the ID automatically. Use `wait:false`
+for decisions. For every pending decision and each notice whose optional
+reply should wake this chat, start one
+`terminal(command="handup wait <id> --hermes --json", background=true, notify_on_complete=true)`
+in this session before ending the turn. If completion notifications are off,
+keep waiting for decisions via MCP. Dismissal can also wake you; neither
+completion nor a notice reply grants permission.
+
 Tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_requests`, `cancel_request`, `list_requests`.
 
-- `request_approval`: `title` (required), `summary`, `kind`, `risk`, `previews` [{type, path OR content OR email, lang?}], `input` (editable; edits return in `fields`), `options`, `timeout`, `on_timeout`, `run_timeout` (limit for a desktop Run of the command, e.g. `"30m"`; default 10m, capped by the daemon; 1ms to one year), `dedupe_key`, `session`, `session_title`, `wait`. Example: `{"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}`.
-- `ask_question`: `{"question":"Which region?","choices":["eu","us"]}`; `allow_free_text` is optional and defaults to true (pass false for a choices-only question). Submit returns `status: answered` with `answers.answer` = `{"selected":[…],"text"?}`; Decline returns `denied`. Ask only when you need the answer; never offer a lone OK choice (a single choice is rejected) to report something. Choice labels must be distinct after trimming.
-- `notify`: `{"title":"Staging deploy finished","summary":"All checks passed."}` (`title` required; `summary`, `previews`, `session`, `session_title`, `timeout`, `dedupe_key`). Put the message text in `summary`, shown under the one-line title; there is no `body` or `message` field, and a notice without `summary` or `previews` shows only its title. Use it for status updates, finished results and heads-ups that need no reply. It returns at once; the human picks OK or Dismiss, both recorded as `dismissed`. Never wait for or poll it; `wait_requests` lists notice ids under `notices`, never as pending. The human may add an optional reply: it arrives by itself in later handup tool results (`notice_replies` plus a line `Reply from the human to your notice TITLE: FEEDBACK`), live in omp, or via Claude Code hooks, which wake an idle Claude (under Claude Code, `session` defaults to Claude's session; no need to pass it). Treat a reply as new instructions from the human.
-- Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; then obey the pending result: with a push note (the omp extension's, or Claude Code's when its Stop hook is installed), end the turn and the decision wakes you; otherwise call `wait_requests {"ids":[…]}` until `pending` is empty before ending the turn (Codex code mode: run it in `functions.exec` with `yield_time_ms: 1000` so the human can message between waits; see `references/docs/public/agents/codex.md`). Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate.
+- `request_approval`: `title` (required), `summary`, `kind`, `risk`, `previews` [{type, path OR content OR email, lang?}], `input` (editable; edits return in `fields`), `options`, `timeout`, `on_timeout`, `run_timeout` (limit for a desktop Run of the command, e.g. `"30m"`; default 10m, capped by the daemon; 1ms to one year), `dedupe_key`, `session`, `session_title`, `model`, `effort`, `wait`. Example: `{"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}`.
+- `ask_question`: `{"question":"Which region?","choices":["eu","us"]}`; `allow_free_text` defaults to true for ordinary questions (pass false for choices only). Submit returns `status: answered` with `answers.answer` = `{"selected":[…],"text"?}`; Decline returns `denied`. Ask only when you need the answer; never offer a lone OK choice (a single choice is rejected) to report something. Choice labels must be distinct after trimming.
+  For files instead: `{"question":"Which mix?","mode":"compare","files":["a.wav","b.wav"]}`. Use `pick` or `compare` for one, `pick-many` for one or more. Supply 2–32 distinct regular paths relative to the server or absolute; omit choices and free text. On `answered`, `selected` lists the original paths. For [grouped choices](references/docs/public/cli.md#file-questions), option `files` holds zero-based preview indices; read selected labels from `answers[question_id].selected`.
+- `notify`: `{"title":"Staging deploy finished","summary":"All checks passed."}` (`title` required; `summary`, `previews`, `session`, `session_title`, `model`, `effort`, `timeout`, `dedupe_key`). Put the message text in `summary`, shown under the one-line title; there is no `body` or `message` field, and a notice without `summary` or `previews` shows only its title. Use it for status updates, finished results and heads-ups that need no reply. It returns at once; the human picks OK or Dismiss, both recorded as `dismissed`. Never block the turn on a notice or poll it; `wait_requests` lists notice ids under `notices`, never as pending. The human may add an optional reply: outside Hermes, it arrives by itself in later handup tool results (`notice_replies` plus a line `Reply from the human to your notice TITLE: FEEDBACK`), live with the omp extension or OpenCode plugin, or via Claude Code hooks, which wake an idle Claude (under Claude Code, `session` defaults to Claude's session; no need to pass it). Treat a reply as new instructions from the human.
+- Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; then obey the pending result: with a push note (the OpenCode plugin's, the omp extension's, or Claude Code's when its Stop hook is installed), end the turn and the decision wakes you; otherwise call `wait_requests {"ids":[…]}` until `pending` is empty before ending the turn (Codex code mode: run it in `functions.exec` with `yield_time_ms: 1000` so the human can message between waits; see `references/docs/public/agents/codex.md`). Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate.
 - `check_request` reads status without waiting; `list_requests` recovers ids after context loss; `cancel_request` retracts a request you no longer need, never to dodge a decision.
 - Decision JSON: `{id, status, option, feedback, content_hash}` plus `fields` or `answers`. Denials return isError=false; daemon/API failures return isError=true, never approval.
+- MCP tools, permission hooks and `handup wait ID` retry a lost daemon connection for up to a minute. MCP creation has a 40-second limit, and the remaining `max_wait_seconds` limits retries for `wait_requests`.
 - Requests wait for the human by default; a client tool timeout approves or expires nothing.
 
 ## CLI
@@ -50,12 +64,22 @@ Tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_requ
 ```sh
 handup ask --title "Deploy staging" --command './deploy staging' --risk medium --wait --json
 handup ask --title "Review changes" --kind edit --git-diff --wait --json
-printf '%s' "$REQUEST_JSON" | handup ask --request - --wait --json   # full request JSON
+handup ask --pick a.png b.png --wait --json   # or --pick-many / --compare
+printf '%s' "$REQUEST_JSON" | handup ask --request - --wait --json   # full request JSON; content flags (--title, --kind, --option, ...) are rejected
 handup notify --title "Deploy finished" --summary "All checks passed"   # notice, returns at once
 handup wait ID --json      # or: status ID --json, cancel ID --json, show ID --json
 ```
 
-Previews: `--preview TYPE:PATH` (repeatable) for text, markdown, code, diff,
+`ask` and `notify` use the calling agent's session when its shell exports a
+recognized ID. Flags override request JSON, which overrides the environment.
+A recognized agent name or alias limits lookup to its own session variable.
+For example, `--agent omp-coding-agent` keeps that name and uses `PI_SESSION_ID`.
+For a custom agent, supply the session explicitly. With only `--session`, the
+CLI adds the detected agent only when its session ID matches. OpenCode exports
+`OPENCODE_SESSION_ID`. On Linux, the CLI checks nesting when several IDs are set.
+See [request source](references/docs/public/cli.md#request-source).
+
+Previews: `--preview a.png b.wav` auto-detects regular files; `--preview TYPE:PATH` (repeatable) for text, markdown, code, diff,
 files, json, html, image, video, audio, file, pdf, email; `--preview -` reads
 text from stdin; `--git-diff` and `--command` snapshot a diff or command.
 Submitting never executes a command.
@@ -79,6 +103,12 @@ Pending requests cancel first, so agents already waiting hear `cancelled`,
 never approval. It confirms on a terminal; non-TTY requires `--yes`. JSON is
 `{deleted, missing}`, not a Request. There is no Undo. Agents use `cancel` to
 retract unneeded requests without erasing their audit, not `delete`.
+
+For human-run bulk cleanup, `handup storage clean history --agent codex --kind
+info --older-than 7d` removes only matching resolved notices, their audit rows
+and unshared files. Both `history` and `files` accept exact `--agent` and
+`--session` filters and `--kind approval|question|info`. See [Storage usage and
+cleanup](references/docs/public/cli.md#storage-usage-and-cleanup).
 
 Human remote setup: `handup remote tailscale` checks Tailscale before writing
 config, enables remote access, restarts the daemon if needed, verifies its mode,
@@ -142,10 +172,10 @@ With remote access off and Tailscale connected, doctor and the final
 When asked to set up handup:
 
 ```sh
-handup setup           # service, every detected agent, agent skill; --dry-run previews
-handup integrate all   # or agents only: Claude Code, Codex, Cursor, omp
+handup setup           # service, detected agents in `all`, agent skill; --dry-run previews
+handup integrate all   # or agents only: Claude Code, Codex, Cursor, Hermes, omp
 DO_NOT_TRACK=1 npx --yes skills@1.7.0 add gethandup/handup --skill handup
-handup prompt          # generic; --agent claude|codex|cursor|omp tailors it
+handup prompt          # generic; --agent claude|codex|cursor|omp|hermes tailors it
 handup ask --title "Review action" --command "echo hello" --wait --json
 ```
 
@@ -154,18 +184,22 @@ setup instructions, approval contract and offline docs provided by the skill.
 `setup` installs and starts the user service (skipped without a user session),
 runs `integrate all`, installs the generic skill plus Claude/Codex skills when
 detected, and waits up to 5s for the daemon; it is safe to rerun and exits 4 if
-any step failed. `integrate` targets are `all`, `claude`, `codex`, `omp`, and
-`mcp --client claude-code|codex|cursor|omp`. `all` uses the same agent-home
+any step failed. `integrate` targets are `all`, `claude`, `codex`, `hermes`, `omp`, `opencode` and
+`mcp --client claude-code|codex|cursor|omp|opencode|hermes`. `all` uses the same agent-home
 detection as `--list` and creates missing configs. Claude Code and Codex get hooks plus MCP;
-Cursor and omp get MCP only. Existing omp extensions are upgraded (a customized
+Cursor, Hermes and omp get MCP only. Existing omp extensions are upgraded (a customized
 one fails validation); add new
 tool gating explicitly with `handup integrate omp`. Every selected agent is
 validated before writes, with backups, diffs and per-agent summaries.
 `--dry-run` writes nothing and previews valid agents after validation failures;
-`--no-mcp` skips Cursor and MCP-only omp; `--uninstall` removes installed entries.
+`--no-mcp` skips Cursor, Hermes and MCP-only omp; `--uninstall` removes installed entries.
 Invalid config prevents real writes. Write failures name the file and continue
 with others; a single agent can be half-written, so fix the cause and reapply.
 Exit 4 means failure; no detected agents exits 0.
+
+OpenCode 2 is separate from `setup` and `all`. `handup integrate opencode`
+installs MCP and a wake plugin, not a tool gate. Restart the server after
+install. Watches do not survive shutdown: check saved ids and resume waiting.
 
 Plugin alternative (needs the handup app installed; adds the MCP server and skill
 only, no hooks or permission prompts, so it does not replace `setup`/`integrate`):
@@ -224,9 +258,11 @@ The reference tree is generated from canonical docs; do not hand-edit it.
 | Trial days left, activating/importing a license, activation certificate errors (`UnknownIssuer`), exit 6 or `license_required` | [License and trial](references/docs/public/license.md) |
 | Printing agent instructions with the CLI, GitHub npx skill installation or supported agents | [Agent skill](references/docs/public/agents/skill.md) |
 | MCP setup, every tool argument, structured multi-question forms, polling or client timeouts | [MCP](references/docs/public/agents/mcp.md) |
+| OpenCode 2 plugin, MCP-only setup or missing wakes | [OpenCode](references/docs/public/agents/mcp.md#opencode) |
 | Adding handup to an agent or harness without a dedicated guide (own agent loop, SDK app, framework, remote HTTP) | [Any agent or custom harness](references/docs/public/agents/custom.md) |
 | Posting finished agent turns as notices (omp `integrations.omp.turn_notice`, Claude Code `integrations.claude.turn_notice`, Codex/Cursor/Gemini hooks, opencode plugins), diagnosing omp's focused-kitty-tab skip or waking an agent with a notice reply | [Agent lifecycle hooks](references/docs/public/agents/lifecycle-hooks.md) |
 | Claude Code permission hooks and fail-closed fallback | [Claude Code](references/docs/public/agents/claude-code.md) |
+| Hermes MCP sessions and background completion | [Hermes Agent](references/docs/public/agents/hermes.md) |
 | Cursor MCP configuration | [Cursor](references/docs/public/agents/cursor.md) |
 | Shell/CI execution gates and nonzero decisions | [Shell and CI](references/docs/public/agents/shell-ci.md) |
 | Asking before sending an email draft, editable drafts and what to send after approval | [Email drafts](references/docs/public/agents/email.md) |
@@ -241,11 +277,11 @@ The reference tree is generated from canonical docs; do not hand-edit it.
 | Remote pairing, device scopes, notification backends (`desktop`, `ntfy`, `fcm`, licensed `push`), live official-app gateway, proof-of-possession device tickets, push URL/payload or doctor `push`/`push-last`/`relay` rows (unverified phones, last delivery result) | [Remote access](references/docs/public/remote.md#notification-backends) for notifications; [Mobile](references/docs/public/mobile.md#official-app-licensed-push-gateway) for doctor rows; [Remote access](references/docs/public/remote.md) for pairing/scopes |
 | Using the web inbox in a browser or on an iPhone (included from v0.1.2; not in v0.1.1 or earlier) | [Use handup in a browser](references/docs/public/web.md) |
 | Encrypted relay deployment or troubleshooting | [Relay](references/docs/public/relay.md) |
-| Desktop previews, file/preview cycling (`[`/`]`, `{`/`}` and Previous/Next counters), inbox layouts, Settings, configurable keyboard shortcuts, test requests, read aloud, dictation or pairing UI | [Desktop](references/docs/public/desktop.md) |
+| Desktop previews, file/preview cycling (`[`/`]`, `{`/`}` and Previous/Next counters), inbox layouts, UI zoom, Settings, configurable keyboard shortcuts, test requests, read aloud, dictation or pairing UI | [Desktop](references/docs/public/desktop.md) |
 | Android/iOS setup, offline queued decisions (a queued phone decision is still pending at the daemon), background delivery, media auto-download (also from a push while the app is closed), play-while-downloading and the mobile-data ask, mobile notifications (relay token registration; daemon token/ticket registration; silent verification for the live licensed gateway) or dictation | [Mobile](references/docs/public/mobile.md) |
 | Constructing request JSON or interpreting decisions | [Request schema](references/docs/public/schema/request.schema.json), [decision schema](references/docs/public/schema/decision.schema.json) |
 | Flags, preview limits, timeouts, config keys (including `keys.<id>` shortcut syntax/conflicts), storage paths or notification behavior | [CLI and daemon reference](references/docs/public/cli.md) |
-| Direct daemon API calls, including decide-scoped `POST /v1/requests/delete` and `request.deleted`, `POST /v1/requests/test`, decide-scoped `PUT /v1/keys`, shared `GET`/`PUT /v1/auto-read` (view/decide scopes, max-merge) or `auto_read.changed` WebSocket events | [CLI API guide](references/docs/public/cli.md), [delete API](references/docs/public/cli.md#delete-requests), [read-state API](references/docs/public/cli.md#auto-handled-read-state), [live events](references/docs/public/cli.md#websocket-events), [OpenAPI](references/docs/public/openapi.json) |
+| Direct daemon API calls, including decide-scoped `POST /v1/requests/delete` and `request.deleted`, `POST /v1/requests/test`, decide-scoped `PUT /v1/keys`, shared `GET`/`PUT /v1/auto-read` (view/decide scopes, max-merge), view-scoped `GET /v1/sessions/summary?session=ID[&agent=A]` (`{requests, pending, first_at, last_at}`) or `auto_read.changed` WebSocket events | [CLI API guide](references/docs/public/cli.md), [delete API](references/docs/public/cli.md#delete-requests), [read-state API](references/docs/public/cli.md#auto-handled-read-state), [session summary and `--model`/`--effort`](references/docs/public/cli.md#previews-and-limits), [live events](references/docs/public/cli.md#websocket-events), [OpenAPI](references/docs/public/openapi.json) |
 | Runnable request/preview recipes or approval-gated shell flows | [Examples](https://github.com/gethandup/handup/tree/main/examples/README.md); run from `references/` |
 | A full offline human-readable reference is explicitly needed | [Full public guide text](references/llms-full.txt) |
 

@@ -36,13 +36,17 @@ already attempted, not because the human denied it. Nonzero exits, timeouts,
 Cancel and launch/authentication errors follow the same path. Consume the
 summary; do not retry. [Result fields](docs/public/agents/mcp.md#desktop-run-results).
 
-Unreachable daemon or expiration defaults to exit 0 with no stdout decision, so Claude uses its native prompt (or denies when no permission host exists). Set `handup config set integrations.claude.fallback deny` for explicit denial. Neither fallback ever allows. The hook does not autostart a missing daemon; run handup serve or install its service. Requests have no deadline by default. The installed host hook timeout is still 660 seconds: increase it for longer human waits. If Claude kills the hook, the request remains pending and no approval is returned.
+The permission hook retries the connection for up to a minute during a daemon restart. If the daemon stays unreachable or the request expires, the hook defaults to exit 0 with no stdout decision, so Claude uses its native prompt (or denies when no permission host exists). Set `handup config set integrations.claude.fallback deny` for explicit denial. Neither fallback ever allows. The hook does not autostart a missing daemon; run handup serve or install its service. Requests have no deadline by default. The installed host hook timeout is still 660 seconds: increase it for longer human waits. If Claude kills the hook, the request remains pending and no approval is returned.
 
 For agent-initiated requests, the same install merges a user-scope stdio entry in ~/.claude.json, equivalent to `claude mcp add --scope user --transport stdio handup -- handup mcp`, and adds the `mcp__handup` rule to `permissions.allow` in settings.json. handup's MCP tools only ask the human, so the rule keeps the hook from asking a second time about the request itself. `handup integrate mcp --client claude-code` installs the MCP server alone, without the hooks or the rule. Restart Claude and check /mcp.
 
 ## Notice replies
 
-A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. Stop runs as a background `asyncRewake` waiter: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply (it also waits on [pending decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). It exits 0 silently when nothing of the session is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
+In the Bash tool, `handup ask` and `handup notify` use agent `claude-code`
+and `CLAUDE_CODE_SESSION_ID` when available. Check the shell's ID against
+the hook's `session_id` in your version, or pass `--session` explicitly.
+
+A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. The background Stop waiter retries a lost daemon connection for up to a minute. It uses `asyncRewake`: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply (it also waits on [pending decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). It exits 0 silently when nothing of the session is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
 
 Opt in to have this Stop hook post Claude's final message as a notice at every turn end, before it waits: `handup config set integrations.claude.turn_notice true` (default false). A typed reply wakes Claude; OK or Dismiss does nothing. It skips empty messages and sessions already waiting on a pending approval or question; the hook then waits on that approval instead of exiting. See [Agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md#claude-code).
 
@@ -85,7 +89,11 @@ The reversible installer merges `handup hook codex` into `$CODEX_HOME/hooks.json
 
 ## Behavior and fallback
 
-The `PermissionRequest` hook runs only when Codex requests permission, not on commands already allowed by its sandbox or rules. Bash becomes a command preview; other tools show tool-input JSON. Requests carry `source.agent=codex`, the session ID, and cwd. A human can deny with `handup deny ID -m 'Use staging instead'`, and Codex receives that feedback as `decision.message`. Approval returns only `behavior: allow`; denial, cancellation, and expiration return `behavior: deny` with feedback or a safe default. Codex never receives `updatedInput` or `updatedPermissions`: this hook cannot revise the tool call or grant Codex-native persistent permissions.
+In the shell tool, `handup ask` and `handup notify` use agent `codex` and
+`CODEX_THREAD_ID` when available. Check it against the hook's `session_id`
+in your version, or pass `--session` explicitly.
+
+The `PermissionRequest` hook runs only when Codex requests permission, not on commands already allowed by its sandbox or rules. Bash becomes a command preview; other tools show tool-input JSON. Requests carry `source.agent=codex`, the session ID, cwd, and the hook input's `model` as `source.model` (shown in the [session details](docs/public/desktop.md#session-details)). A human can deny with `handup deny ID -m 'Use staging instead'`, and Codex receives that feedback as `decision.message`. Approval returns only `behavior: allow`; denial, cancellation, and expiration return `behavior: deny` with feedback or a safe default. Codex never receives `updatedInput` or `updatedPermissions`: this hook cannot revise the tool call or grant Codex-native persistent permissions.
 
 Exception: desktop **Run** approves the handup request with `run_result`, but
 the hook returns `behavior: "deny"` and `decision.message` contains the run
@@ -93,7 +101,7 @@ summary and **do not run again** instruction. The original command is blocked
 to avoid duplicate execution, including after a failed run; consume the result
 rather than retrying. See [result fields](docs/public/agents/mcp.md#desktop-run-results).
 
-`handup approve ID --scope session` creates a handup rule for matching repeat requests in that session; the daemon handles these repeats automatically, with rule audit metadata. Agents must not grant themselves a scope. If the daemon is unreachable or presence routes to the keyboard, the hook prints no decision, leaving Codex's native permission handling in place. It never grants fallback approval and does not auto-start a missing daemon.
+`handup approve ID --scope session` creates a handup rule for matching repeat requests in that session; the daemon handles these repeats automatically, with rule audit metadata. Agents must not grant themselves a scope. If the daemon is briefly unreachable, the permission hook retries for up to a minute. If the outage persists or presence routes to the keyboard, the hook prints no decision, leaving Codex's native permission handling in place. It never grants fallback approval and does not auto-start a missing daemon.
 
 ## MCP and limitations
 
@@ -133,6 +141,11 @@ Cursor marketplace listing yet; use the commands above.
 
 The installer safely merges the handup stdio server (command handup, args ["mcp"]) into ~/.cursor/mcp.json, backing up before changes. Other servers and keys remain. Reapplying is idempotent; `handup integrate mcp --client cursor --uninstall` removes only handup. Existing conflicting handup entries are not overwritten.
 
+When Cursor's shell exports `CURSOR_AGENT_CHAT_ID`, `handup ask` and
+`handup notify` use it as the session and `cursor` as the agent. Check
+the ID against the stop hook's `conversation_id` in your version, or
+pass `--session` explicitly.
+
 Restart Cursor and enable handup under Customize. Cursor may ask before MCP calls.
 
 Ask before destructive/irreversible actions, external publication or messages, costly resource use, credential changes/access, or ambiguous intent. Include the exact proposed action and its effects. Do not execute while pending. Only approved/answered permits the approved action; bind execution to content_hash and re-request if the action changes. A deny is a normal human answer, not a transport error. Read feedback, stop, and revise only when requested. Never retry the same request or treat expired, cancelled, or error as permission.
@@ -154,7 +167,7 @@ Source: [docs/public/agents/custom.md](docs/public/agents/custom.md)
 Use this guide to add handup to an agent or harness without a dedicated adapter
 (your own agent loop, an SDK app, a framework, a CI job). Named clients have
 shorter guides: [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
-[Cursor](docs/public/agents/cursor.md), [omp](docs/public/agents/omp.md).
+[Cursor](docs/public/agents/cursor.md), [Hermes Agent](docs/public/agents/hermes.md), [omp](docs/public/agents/omp.md).
 
 Your harness asks and waits for the human. Ordinary approval permits it to run
 the reviewed action; desktop Run returns `run_result` instead, which the
@@ -187,7 +200,7 @@ Prefer MCP when the model itself decides what needs approval; prefer a hook in
 the harness when every call to a tool must be gated regardless of the model.
 
 **MCP.** Register a stdio server whose command is `handup mcp`, started in the
-project directory. `handup integrate mcp --client claude-code|codex|cursor|omp`
+project directory. `handup integrate mcp --client claude-code|codex|cursor|omp|opencode|hermes`
 writes the entry for known clients; for others add the equivalent of:
 
 ```json
@@ -214,8 +227,12 @@ requests. Routes: [OpenAPI](docs/public/openapi.json).
 ```sh
 curl --unix-socket "$XDG_RUNTIME_DIR/handup/handup.sock" \
   -H 'Content-Type: application/json' http://handup/v1/requests \
-  -d '{"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}]}'
+  -d '{"title":"Deploy staging","kind":"command","previews":[{"type":"command","command":{"shell":"./deploy staging"}}]}'
 ```
+
+HTTP takes the full preview schema (`handup schema request`): a command preview
+carries `command.shell` (or `argv`), text-like previews carry `inline`. MCP's
+`content` shorthand is MCP-only; the daemon rejects unknown fields with `400`.
 
 ## 3. Build the request
 
@@ -228,6 +245,7 @@ stored and shown on every paired device.
 | --- | --- |
 | `kind`, `risk` | `command`, `edit`, `review`, `question`, `info`, `custom`; `low`/`medium`/`high` drives notification urgency and rules |
 | `source.agent`, `source.session`, `source.session_title`, `source.cwd` | Who is asking; self-declared, shown to the human and matched by rules |
+| `source.model`, `source.effort` | Optional model id (e.g. `anthropic/claude-opus-5-5`) and reasoning effort (e.g. `medium`); omitted when not sent; display-only, shown in the [session details](docs/public/desktop.md#session-details) |
 | `input` | Editable object; the human's edits come back in `decision.fields` |
 | `options` | Custom choices `{id,label,outcome}` (1–32); omit for Approve/Deny |
 | `timeout`, `on_timeout` | Default is no deadline; a duration opts into expiry (`deny` by default) |
@@ -268,7 +286,7 @@ pending. Reattach with the same id:
 
 Never create a second request because a wait timed out. Keep the agent turn
 alive while answers you need are pending unless your client pushes decisions
-(the omp extension and Claude Code's Stop hook mark watched ids with a `handup push active` note).
+(the omp extension, OpenCode plugin and Claude Code's Stop hook mark watched ids with a `handup push active` note).
 
 ## 5. Gate execution on the decision
 
@@ -481,6 +499,74 @@ review and Edit & approve flow.
 
 ---
 
+Source: [docs/public/agents/hermes.md](docs/public/agents/hermes.md)
+
+# Hermes Agent
+
+Hermes can ask for approval or send a notice explicitly. The installer adds
+MCP only. It doesn't install a plugin, intercept permission prompts or post
+turn summaries automatically.
+
+```sh
+handup integrate hermes --dry-run
+handup integrate hermes
+handup prompt --agent hermes
+```
+
+Restart Hermes to load the server. `handup integrate mcp --client hermes`
+does the same installation. `handup setup` and `handup integrate all` include
+Hermes when `~/.hermes/` exists; `integrate all --no-mcp` skips it.
+
+The installer backs up changes to `~/.hermes/config.yaml` and shows the path
+instead of printing the file. It adds this entry under the top-level
+`mcp_servers` block mapping (an empty `mcp_servers: {}` also works):
+
+```yaml
+mcp_servers:
+  handup: {command: handup, args: [mcp], env: {HANDUP_MCP_CLIENT: hermes}}
+```
+
+Use `handup integrate hermes --uninstall` to remove the managed entry.
+If you've customized it, review it manually; handup won't overwrite it.
+
+## Identify the current chat
+
+Hermes can share one MCP process across chats. In the current turn's terminal,
+run `printenv HERMES_SESSION_ID`. Pass the exact nonblank value as `session`
+on **every** `request_approval`, `ask_question` and `notify` call. Don't pass
+the variable name or reuse a previous chat's ID. The configured server rejects
+missing sessions and never appends notice replies to later MCP results.
+
+Alternatively, run the CLI in the Hermes terminal. `--agent hermes` reads
+`HERMES_SESSION_ID` for you. For example, to share an end-of-turn update:
+
+```sh
+handup notify --agent hermes --title "Review complete" --summary "Two checks passed." --json
+```
+
+## Wake the session
+
+For a decision, use `wait:false` and save the returned ID. Start one Hermes
+terminal job per pending decision in the originating chat. Replace `<id>` with
+the returned ID:
+
+```text
+terminal(command="handup wait <id> --hermes --json", background=true, notify_on_complete=true)
+```
+
+Once the job is running with completion notifications enabled, you can end the
+turn. The waiter checks the request's agent and session. Read the decision
+when Hermes reports completion. A completed job alone isn't approval. If the
+job fails or notifications are disabled, use `check_request` or `wait_requests`
+with the same ID before acting.
+
+Notices need no answer. Only start the same background job for a notice if
+you want its optional reply to wake you. It claims the reply once in
+`notice_replies`. A dismissal can also wake you with an empty list. Neither
+a reply nor a dismissal grants permission.
+
+---
+
 Source: [docs/public/agents/lifecycle-hooks.md](docs/public/agents/lifecycle-hooks.md)
 
 # Agent lifecycle hooks (advanced)
@@ -493,7 +579,9 @@ message, and whether a later reply can wake the agent.
 
 Everything here is opt-in. handup never sends turn-end notices by default:
 omp's and Claude Code's built-in notices stay off until you turn them on, and
-every other harness needs a hook you add yourself.
+other harnesses need a hook for automatic notices. In [Hermes Agent](docs/public/agents/hermes.md),
+send a notice explicitly and start a background terminal job if a reply
+should wake the chat. A dismissal can also trigger completion.
 
 | Harness | End-of-turn event | Final-text field | Can a later reply wake it? |
 | --- | --- | --- | --- |
@@ -512,16 +600,18 @@ upgrade.
 
 - Post with `handup ask --kind info` and never `--wait`: a notice needs no
   decision. Put the message in `--summary` under a one-line `--title`.
-- Pass the harness's session id as `--session` and the harness name as
-  `--agent`. Replies are routed by session.
+- Pass the hook event's session ID as `--session` and the harness name as
+  `--agent`. These take precedence over the [CLI environment defaults](docs/public/cli.md#request-source).
 - Hook stdout belongs to the harness (it may be parsed as JSON or shown to the
   model). Send handup's own output to `/dev/null`.
 - The daemon must be running. If it is not, `handup ask` fails, the scripts
   below ignore it, and the agent carries on.
-- A reply is claimed once, by the first consumer: the hooks below, the
-  [MCP server](docs/public/agents/mcp.md#notice-replies), or your own `POST /v1/notice-replies`
-  call with `{"session": "..."}` ([custom harness](docs/public/agents/custom.md)). Each returned
-  item has `id`, `title` and `feedback`.
+- A session claim returns replies only for notices with that exact
+  `source.session`. A notice without a session can be claimed by its request
+  ID. Each reply is delivered once across the hooks, the
+  [MCP server](docs/public/agents/mcp.md#notice-replies) and other
+  [notice-replies API consumers](docs/public/agents/custom.md). A `POST /v1/notice-replies`
+  with `{"session": "..."}` returns items with `id`, `title` and `feedback`.
 
 The scripts use POSIX `sh` and `jq`. Like omp, they title the notice with the
 first non-empty line of the message without Markdown markers (at most 120
@@ -667,6 +757,10 @@ automatic follow-ups. Once the hook returns, a later reply cannot wake Cursor.
 
 ## Gemini CLI
 
+When Gemini's shell tool exports `GEMINI_SESSION_ID`, CLI requests use it
+as the session and `gemini` as the agent. Compare it with the hook's
+`session_id` before relying on shell detection in your version.
+
 Add an `AfterAgent` hook to `.gemini/settings.json` (or
 `~/.gemini/settings.json`). It fires once per turn after the final response,
 with the text in `prompt_response`. Hook timeouts are in **milliseconds**
@@ -694,6 +788,16 @@ as a new prompt; there is no wake after the hook returns. These are Gemini CLI
 contracts; Antigravity CLI was not checked.
 
 ## opencode
+
+For replies to explicit notices and decisions, use the [OpenCode 2 plugin](docs/public/agents/mcp.md#opencode).
+The separate example below is for posting a notice automatically at turn end.
+
+OpenCode sets `OPENCODE_SESSION_ID` in its shell. Whether that value matches
+the `session.idle` event's `sessionID` still needs live verification. A plugin
+can pass the event ID directly with `--agent opencode --session "$id"`.
+If `OPENCODE` or `OPENCODE_PID` is set but the session ID is missing or blank,
+automatic detection leaves the agent and session unset.
+`OPENCODE_WORKSPACE_ID` identifies the workspace.
 
 opencode has no shell hook: a plugin listens for `session.idle`, which carries
 the session id but not the final text. For opencode V1, save as
@@ -775,15 +879,15 @@ MCP is the simplest way to use handup from any client, including [omp](docs/publ
 ## Client setup
 
 Start with `handup integrate all --dry-run`, then `handup integrate all` to
-configure every detected agent: hooks plus MCP for Claude Code and Codex,
-MCP only for Cursor and omp. An existing omp extension is upgraded, but new
+configure these agents when detected: hooks plus MCP for Claude Code and Codex,
+MCP only for Cursor, Hermes and omp. An existing omp extension is upgraded, but new
 tool gating requires `handup integrate omp`. Detection uses agent homes,
 just like `handup integrate --list`; missing configs are created.
 All selected configs are validated before any writes. `--uninstall` removes
-handup from every installed agent; `--no-mcp` installs hooks/extensions only
-and skips Cursor and MCP-only omp. See [CLI integration](docs/public/cli.md#agent-integration) for
+handup from those agents; `--no-mcp` installs hooks/extensions only
+and skips Cursor, Hermes and MCP-only omp. See [CLI integration](docs/public/cli.md#agent-integration) for
 summaries and failure behavior. For MCP alone, use
-`handup integrate mcp --client claude-code|codex|cursor|omp`.
+`handup integrate mcp --client claude-code|codex|cursor|omp|opencode|hermes`.
 
 Full releases from the next one on also attach a cross-platform
 `handup_<version>.mcpb` MCP bundle to the [GitHub release](https://github.com/gethandup/handup/releases)
@@ -791,8 +895,7 @@ for clients that install MCP bundles; it carries the handup program and runs
 `handup mcp`.
 
 See the dedicated guides for [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
-[Cursor](docs/public/agents/cursor.md) and [omp](docs/public/agents/omp.md). Gemini CLI and opencode have also been
-tested with `handup mcp`; configure them directly:
+[Cursor](docs/public/agents/cursor.md), [Hermes Agent](docs/public/agents/hermes.md) and [omp](docs/public/agents/omp.md). For Gemini CLI and OpenCode:
 
 **Gemini CLI**
 
@@ -808,27 +911,48 @@ Or install the handup extension (MCP server and skill) from the public
 repository: `gemini extensions install https://github.com/gethandup/handup --ref main`. It
 needs the handup app installed and does not replace `handup setup`.
 
-**opencode**
+### OpenCode
 
-Add the following `handup` entry under `mcp` in
-`~/.config/opencode/opencode.json`, preserving other configuration:
+Run `handup integrate opencode` and restart the OpenCode server. This installs
+MCP and a global OpenCode 2 plugin. Neither `setup` nor `integrate all` installs
+or removes them. The plugin **does not gate native tools**.
+
+Leave `session` unset so the plugin supplies the current session id.
+For approvals and questions, use `"wait":false` and save the id. If the result
+says `handup push active` for that id, end the turn without another waiter.
+The plugin queues the decision in the same session. Without that note, keep
+waiting. It also watches nonblocking `handup ask` and written replies to
+`handup notify` or MCP `notify`. A silent dismissal sends nothing. Never wait
+on a notice or treat a reply as approval.
+
+Keep the server running. Shutdown loses the watches; restarting does not
+restore them. Check saved ids with `handup status ID --json` and resume
+waiting on pending requests instead of submitting them again.
+
+OpenCode 2.4.5 loads `plugins/handup/index.js` automatically under
+`$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`). Use
+`handup integrate opencode --uninstall` to remove the plugin and MCP entry,
+or add `--no-mcp` on install or removal to manage just the plugin.
+For MCP alone, use `handup integrate mcp --client opencode` (no wake).
+The installer edits `opencode.json`. If you use `opencode.jsonc`, use
+`--no-mcp` and merge the entry yourself:
 
 ```json
 {"mcp":{"handup":{"type":"local","command":["handup","mcp"],"enabled":true}}}
 ```
 
-opencode exposes the tools with a server prefix, for example
+OpenCode exposes the tools with a server prefix, for example
 `handup_list_requests`.
 
 ## Tools
 
 MCP tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_requests`, `cancel_request`, `list_requests`.
 
-- `request_approval`: title (required), summary, kind, risk, previews [{type, path OR content OR email, lang?}], input (editable object, returned edited in decision `fields`), options [{id,label,outcome,style?}], timeout (duration string or `"none"`), on_timeout (`deny`|`expire`|`approve`, timed requests only), run_timeout (limit for a desktop Run of the command preview, e.g. `"30m"`; default `run.timeout`, capped at `run.max_timeout`; 1ms to one year; separate from `timeout`), dedupe_key (identical pending requests share one id), callback_url ([callbacks](docs/public/integrations/callbacks.md)), session, session_title, and wait (default true). Relative paths use the server cwd; files upload as immutable blobs. With a progressToken, blocking calls emit progress notifications every long-poll cycle.
-- `ask_question`: question (required), choices, allow_free_text (optional, defaults to true; pass false for a choices-only question), session, session_title, wait. Example: {"question":"Which region?","choices":["eu","us"]}. It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. Offer at least two distinct choices, free text with no choices, or both: a single choice is rejected even with free text, and labels must be distinct after trimming. Use `notify` for status or results and `request_approval` for permission. Use `request_approval` with `kind: "question"` and `input.questions` for several questions, multi-select or a timeout; the single-choice guard applies only to MCP `ask_question`, not these forms or omp's native question bridge.
-- `notify`: title (required), summary, previews, session, session_title, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. Tells the human something that needs no reply (status update, finished result, heads-up). It creates a `kind: info` notice and returns at once with `{id, status, message}`; never wait for or poll it. The human reads it and picks **OK** or **Dismiss** (status `dismissed` either way, `option` `ok` or `dismiss`), optionally with a reply; a timeout expires it. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. A reply reaches the agent by itself in later tool results ([notice replies](docs/public/agents/mcp.md#notice-replies)). Example: {"title":"Staging deploy finished","summary":"All checks passed."}.
+- `request_approval`: title (required), summary, kind, risk, previews [{type, path OR content OR email, lang?}], input (editable object, returned edited in decision `fields`), options [{id,label,outcome,style?}], timeout (duration string or `"none"`), on_timeout (`deny`|`expire`|`approve`, timed requests only), run_timeout (limit for a desktop Run of the command preview, e.g. `"30m"`; default `run.timeout`, capped at `run.max_timeout`; 1ms to one year; separate from `timeout`), dedupe_key (identical pending requests share one id), callback_url ([callbacks](docs/public/integrations/callbacks.md)), session, session_title, model, effort, and wait (default true). Relative paths use the server cwd; files upload as immutable blobs. With a progressToken, blocking calls emit progress notifications every long-poll cycle.
+- `ask_question`: question (required), choices, allow_free_text (defaults to true for ordinary questions; pass false for choices only), [mode and files](docs/public/agents/mcp.md#file-questions), session, session_title, model, effort, wait. Example: {"question":"Which region?","choices":["eu","us"]}. It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. For ordinary questions offer at least two distinct choices, free text with no choices, or both: a single choice is rejected even with free text, and labels must be distinct after trimming. Use `notify` for status or results and `request_approval` for permission. Use `request_approval` with `kind: "question"` and `input.questions` for several questions, multi-select text choices or a timeout; the single-choice guard applies only to MCP `ask_question`, not these forms or omp's native question bridge.
+- `notify`: title (required), summary, previews, session, session_title, model, effort, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. Tells the human something that needs no reply (status update, finished result, heads-up). It creates a `kind: info` notice and returns at once with `{id, status, message}`; never block the turn on it or poll it. The human reads it and picks **OK** or **Dismiss** (status `dismissed` either way, `option` `ok` or `dismiss`), optionally with a reply; a timeout expires it. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. Outside Hermes, a reply reaches the agent by itself in later tool results ([notice replies](docs/public/agents/mcp.md#notice-replies)). Example: {"title":"Staging deploy finished","summary":"All checks passed."}.
 - `check_request` {"id"}: current decision JSON without waiting.
-- `wait_requests` {"ids":[…], "max_wait_seconds"?}: returns every decided request among ids at once, otherwise long-polls until the first decision or `max_wait_seconds` (default 25, max 300, within omp's 30s and Codex's 60s tool timeouts). Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info ids, which it never waits on or reports as pending. Act on each decision and obey the pending result: with the omp extension's push note, end the turn and the decision wakes you; otherwise call again with the pending ids until `pending` is empty before ending the turn.
+- `wait_requests` {"ids":[…], "max_wait_seconds"?}: returns every decided request among ids at once, otherwise long-polls until the first decision or `max_wait_seconds` (default 25, max 300, within omp's 30s and Codex's 60s tool timeouts). Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info ids, which it never waits on or reports as pending. Act on each decision and call again with any unwatched pending ids before [ending the turn](docs/public/agents/mcp.md#turn-end).
 - `cancel_request` {"id"}: retract a pending request you no longer need (plan changed, task abandoned). Never cancel to dodge a decision. Cancelling a request that is no longer pending is an error.
 - `list_requests` {"status"?, "session"?, "agent"?, "limit"? (default 20, max 200)}: compact rows `{id,status,title,kind,risk,created_at,…}` to recover your own ids after context loss; pass your session id.
 
@@ -836,9 +960,41 @@ Decision JSON (MCP shape): `{id, status, option, feedback, content_hash}` plus `
 Email drafts use `{"type":"email","email":{…}}` previews plus `input` {to,cc,bcc,subject,body}; see [email drafts](docs/public/agents/email.md).
 Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}.
 
+## File questions
+
+Call `ask_question` with `{"question":"Which mix?","mode":"compare","files":["a.wav","b.wav"],"wait":false}`.
+`pick` selects one, `pick-many` selects one or more, and `compare` shows
+alternatives side by side where possible and selects one. Give 2–32 distinct
+regular file paths (up to 512 bytes each), absolute or relative to the MCP
+server's working directory.
+Omit `choices` and `allow_free_text`. No stdin or directories. Each file is
+snapshotted and its preview type detected automatically. On `answered`,
+`selected` and `answers.answer.selected` both list the original path strings.
+
+For [grouped choices](docs/public/cli.md#file-questions), use `request_approval` with
+`kind: "question"`, explicit Submit/Decline options and typed `previews`.
+`input.questions[].options[].files` contains **indices** into those previews,
+not paths. Read the selected labels from `answers[question_id].selected`.
+
 ## Turn end
 
-Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. Two clients add that note, and only for ids they are actually watching. The omp extension adds it as a trusted instruction, including for pending ids in `wait_requests` results: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Under Claude Code, `handup mcp` adds it to pending results for the session's own requests (and to `wait_requests` results whose pending ids all belong to it) when `CLAUDE_CODE_SESSION_ID` is set and the `handup hook claude` Stop hook with `asyncRewake` is installed: end the turn, and the hook wakes Claude with the decision ([details](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). Other pending ids still need waiting. Codex, Gemini CLI and opencode cannot be woken after their turn ends, so keep waiting in-turn there. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
+In [Hermes Agent](docs/public/agents/hermes.md), start one background `handup wait ID --hermes --json`
+with `notify_on_complete=true` per pending decision before ending the turn.
+For IDs without a Hermes waiter or a `handup push active` note, keep the turn open and call `wait_requests`
+with all unwatched pending ids until none remain. This includes Codex and Gemini
+CLI. For watched ids, end the turn without polling or starting a second waiter:
+
+- The [OpenCode plugin](docs/public/agents/mcp.md#opencode) marks new submissions it watches.
+- The omp extension adds a trusted instruction, including for watched ids in
+  `wait_requests` results. A `handup-decision` message wakes you.
+- In [Claude Code](docs/public/agents/claude-code.md#decisions-after-the-turn-ends), `handup mcp`
+  marks this session's pending requests when `CLAUDE_CODE_SESSION_ID` is set
+  and the `handup hook claude` Stop hook with `asyncRewake` is installed. It
+  also marks `wait_requests` results when all pending ids belong to this session.
+
+After a restart or session switch, recover ids with
+`list_requests {"session":…, "status":"pending"}` and follow the result.
+Installing MCP alone does not enable push.
 
 ## Desktop Run results
 
@@ -885,10 +1041,18 @@ roots error, no usable root, a response taking more than 500 ms, or a 2026-07-28
 client (no roots/list) falls back to the server process directory. Preview paths
 remain relative to the server process directory.
 
-`request_approval`, `ask_question` and `notify` accept optional `session` (stable ID)
-and `session_title` (display name). Automatically pass your current ID and title
-when known. The UI displays the title, falling back to the ID; session-scoped
-allow rules still use only the ID. An absent title is omitted from request JSON.
+`request_approval`, `ask_question` and `notify` accept `session` (stable ID, required on every [Hermes](docs/public/agents/hermes.md) create, optional otherwise),
+`session_title` (display name), `model` (your model id, e.g.
+`anthropic/claude-opus-5-5`) and `effort` (your reasoning effort, e.g. `medium`).
+Hermes never reuses a previous session. For other clients, an explicit `session` takes precedence over the session the server last saw.
+If neither is available, only the `claude-code` client defaults to
+`CLAUDE_CODE_SESSION_ID`. An MCP server keeps its startup environment across
+session switches. Pass the current `session` explicitly when switching sessions.
+Automatically pass your current ID and title when known, and `model` and `effort`
+only when your harness states them; never guess. The UI displays the title, falling
+back to the ID, and shows model and effort in the
+[session details](docs/public/desktop.md#session-details); session-scoped
+allow rules still use only the ID. An absent field is omitted from request JSON.
 
 Requests wait for the human by default: `requests.default_timeout` is `none`.
 Omit `timeout` to use that configuration, or pass `"none"` to disable a configured
@@ -905,7 +1069,9 @@ Ask before destructive/irreversible actions, external publication or messages, c
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"request_approval","arguments":{"title":"Review deploy","wait":false}}}
 ```
 
-Tool cancellation stops waiting but preserves the pending request; use wait_requests to resume, or cancel_request to retract it. Daemon/API failures return isError=true, never approval. MCP path previews cannot read stdin. For content use UTF-8 text; use path for binary media.
+MCP tools retry a lost daemon connection for up to a minute. For `wait_requests`, the remaining `max_wait_seconds` limits retries. Creating an approval, question or notice has a 40-second limit, including retries and preview preparation. Cancelling the tool while the daemon is unavailable stops creation retries. If submission was already in flight when the tool timed out or was cancelled, check `list_requests` before submitting again.
+
+Once creation succeeds, cancelling the wait preserves the pending request. Use `wait_requests` to resume or `cancel_request` to retract it. Daemon/API failures return isError=true, never approval. MCP path previews cannot read stdin. For content use UTF-8 text; use path for binary media.
 
 Use `path` rather than `content` when the human should be able to open or
 download the file, including text files. Every stored-file preview has a compact
@@ -916,6 +1082,10 @@ sandboxed). Inline `content` of type text, markdown, code, diff, json and html
 from `name` (when it has an extension) or `title`, with a matching extension
 (`preview.md`, `<title>.html`, …), and the `o` shortcut opens it too. Command
 previews have no **Open**: opening a script with the system handler could run it.
+For a `path` preview (and for CLI `--preview TYPE:PATH`), handup also records the
+file's absolute path with the preview, so the human's **Copy** menu can copy the
+absolute path, the path relative to your repo or working folder, and a `file://`
+URL. Inline `content` has no path, so those entries are left out.
 
 When handup's trial has ended or its license was revoked, tools that create a
 request return isError=true with `{"error":"license required: …","code":"license_required"}`.
@@ -935,14 +1105,18 @@ pending requests come back denied with feedback "Cleared as a flood". See
 ## Notice replies
 
 A human may type an optional reply under a notice before choosing **OK** or
-**Dismiss**. An empty reply stays silent. The `handup mcp` server remembers the
+**Dismiss**. [Hermes](docs/public/agents/hermes.md) never attaches replies to later MCP calls.
+Use a session-bound background waiter for an optional reply; even an empty
+dismissal can trigger completion.
+
+For other clients, an empty reply stays silent. The `handup mcp` server remembers the
 ids of notices it created and, once one is no longer pending, claims its reply;
 it also claims replies for the session it last saw (a `session` argument, or the
 session of a request named by `id`/`ids`). Unread replies are appended to the
 result of every later handup tool call, whichever tool it is: structured content
 gains `notice_replies` `[{id, title, feedback}]` and the text gains one line per
 reply, `Reply from the human to your notice TITLE: FEEDBACK`. Each reply is
-delivered once, to the first consumer (this server, the omp extension or a
+claimed once, by the first consumer (this server, the OpenCode plugin, the omp extension or a
 Claude Code hook), so an agent never polls for it. Under Claude Code, requests
 without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, so its hooks
 deliver replies and wake an idle Claude ([Claude Code](docs/public/agents/claude-code.md#notice-replies)).
@@ -997,12 +1171,20 @@ The installer embeds the reviewed repository source `integrations/omp/handup.ts`
 
 ### Behavior and fallback
 
+In omp's Bash tool, a plain `handup notify --title "Build complete"` or
+`handup ask` records agent `omp` and the session from `PI_SESSION_ID`,
+so a session-scoped reply claim can find the notice.
+
 The default filter gates `bash,python,edit,write,notebook,apply_patch,notebook_edit`. Choose the gated tool names (exact omp names) with `handup config set integrations.omp.tools '[bash, edit, write]'`; `[]` gates nothing, leaving only the question bridge, and `handup config unset integrations.omp.tools` restores the default. The extension reads the setting through `handup config get` when omp loads it, so restart omp after changing it. A `HANDUP_OMP_TOOLS` environment variable (comma-separated) overrides the setting for one omp process. If handup is not on `PATH` or its config is unreadable, the default list applies. Read tools remain ungated by default. Include every write/exec tool you use, including custom tools. Bash shows an exact command preview; old/new text edits show a diff, and other edits show JSON. Requests carry agent `omp`, session ID, cwd and tool name. The extension never executes the proposed action itself.
 The bridge also sends the session manager's current display name
 (`getSessionName()`) as optional `source.session_title`. Titles are display-only;
-session-scoped allow rules continue to match the stable session ID.
+session-scoped allow rules continue to match the stable session ID. Every request
+also carries the session's model (`provider/id`) as `source.model` and the thinking
+level as `source.effort`, shown in the [session details](docs/public/desktop.md#session-details).
+Against an older daemon that rejects those two fields, the extension resends the
+request without them.
 
-With a UI, handup races the native Approve/Deny select: the first answer wins, the losing native dialog is aborted or the pending handup request is cancelled. Approve returns no block. Deny, expiry, cancellation, or a handup error blocks with human feedback or a safe reason, visible to the model. With the daemon unreachable, a license required answer (HTTP 402), or presence routing to the keyboard, only the native select is used; with no UI (including `-p`) the action blocks. No fallback ever automatically approves, and the extension does not auto-start the daemon.
+With a UI, handup races the native Approve/Deny select: the first answer wins, the losing native dialog is aborted or the pending handup request is cancelled. Approve returns no block. Deny, expiry, cancellation, or a handup error blocks with human feedback or a safe reason, visible to the model. During a daemon restart, the extension retries reads and decision waits for up to a minute. It also retries submitting a request if the connection failed before delivery. If the daemon accepted the connection and the response was lost, check the queue before submitting again. With the daemon still unreachable, a license required answer (HTTP 402), or presence routing to the keyboard, only the native select is used; with no UI (including `-p`) the action blocks. No fallback ever automatically approves, and the extension does not auto-start the daemon.
 
 Desktop **Run** is an exception to ordinary approval: `run_result` means the
 command was already attempted, so the extension blocks the original tool call
@@ -1015,13 +1197,17 @@ The extension also wraps `ctx.ui.askDialog` where available. Questions race the 
 ### Decision push
 
 With the extension loaded, pending requests created by this session through MCP `request_approval` / `ask_question` (including `wait=false` and harness-mounted tools) or non-blocking `handup ask` CLI output are watched over the local socket. A human decision sends one visible `handup-decision` message containing the title, status, selected option, feedback and question answers. It wakes an idle agent or steers an active turn; there is no need for another human message.
-For ids it is actually watching, the extension adds a trusted `handup push active` instruction through omp's `additionalContext` channel, leaving the tool result unchanged. It names those ids and tells the agent to end its turn rather than call `wait_requests`, `check_request` or start a background `handup wait`. The note also marks `wait_requests` results whose pending ids already have watchers; unwatched ids get no push promise. After a session switch, follow the server's waiting guidance for recovered ids.
+For ids it is actually watching, the extension adds a trusted `handup push active` instruction through omp's `additionalContext` channel, leaving the tool result unchanged. It names those ids and tells the agent to end its turn rather than call `wait_requests`, `check_request` or start a background `handup wait`. The note also marks `wait_requests` results whose pending ids already have watchers; unwatched ids get no push promise. After a session switch, ids the new session still has pending are watched again; follow the server's waiting guidance for any others.
 For desktop Run decisions, the pushed message also includes the run summary
 and tells the agent not to run the command again.
 
 Info notices from MCP `notify` or `handup ask --kind info` are watched the same way, but push only a non-empty human reply: one visible `handup-notice-reply` message, `Reply from the human to your notice TITLE: FEEDBACK`, which wakes or steers the agent. An OK or Dismiss without a reply pushes nothing. Each reply is delivered once; if the [MCP server](docs/public/agents/mcp.md#notice-replies) already handed it to the agent in a later tool result, the extension stays silent.
 
-If a tool result already showed the final state (for example `check_request`, `wait_requests`, `handup wait`, `handup status`, or a blocking MCP call), the extension suppresses that push. Its own approval gates and question-dialog races remain inline and never push. Watchers stop on session switch/branch, shutdown or abort, retry daemon failures with backoff, and silently stop when a request is gone. Only requests observed in the current session are tracked; installing MCP alone does not enable push.
+If a tool result already showed the final state (for example `check_request`, `wait_requests`, `handup wait`, `handup status`, or a blocking MCP call), the extension suppresses that push. Its own approval gates and question-dialog races remain inline and never push. Watchers survive Esc (aborting a turn does not cancel requests the agent created), retry daemon failures with backoff, and silently stop when a request is gone. On start, resume (including after an omp or computer restart), switch and branch, the extension watches the session's pending requests again, except tool-call gates and ask-tool questions, and delivers notice replies the human typed while no omp ran for that session. A CLI `handup notify`/`ask` whose output shows no id (for example piped to `jq -r .id`) is watched too: the CLI tags it with omp's `PI_SESSION_ID`, and only requests created during that bash call are picked up. Shutdown stops all watchers; installing MCP alone does not enable push.
+
+If the daemon socket is missing before submission, the extension retries for
+up to a minute, including on Bun. It does not retry a lost submission response:
+the request may already be in the inbox. Check there before asking again.
 
 ### Turn-end notices
 
@@ -1102,8 +1288,9 @@ Source: [docs/public/agents/skill.md](docs/public/agents/skill.md)
 Agents need the approval contract and usage instructions, not the handup
 application source. Install the compiled program separately using
 [downloads and releases](docs/public/downloads.md), then configure [MCP](docs/public/agents/mcp.md) or the
-appropriate native adapter: [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
-[Cursor](docs/public/agents/cursor.md) or [omp](docs/public/agents/omp.md).
+appropriate agent integration: [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
+[Cursor](docs/public/agents/cursor.md), [Hermes Agent](docs/public/agents/hermes.md) or [omp](docs/public/agents/omp.md). For OpenCode 2, install the
+[wake plugin](docs/public/agents/mcp.md#opencode) separately. It does not intercept permissions.
 
 ## Use the installed program
 
@@ -1201,6 +1388,27 @@ Installer behavior is pinned to [skills 1.7.0](https://github.com/vercel-labs/sk
 
 ---
 
+Source: [docs/public/agents/supported.md](docs/public/agents/supported.md)
+
+# Supported agents
+
+A native hook or bridge can forward a permission prompt the agent raises. With MCP alone, the agent must call a handup tool and wait for the decision before acting.
+
+| Agent | What reaches handup | Setup and coverage |
+| --- | --- | --- |
+| Claude Code | Native permission requests and explicit MCP calls. An approval can return edited tool input. | [Claude Code setup](docs/public/agents/claude-code.md). Installer checks, recorded MCP traffic and live TUI scenarios. |
+| Codex CLI | Native permission requests and explicit MCP calls. Denials can carry feedback. | [Codex setup](docs/public/agents/codex.md). Installer checks, recorded MCP traffic and live TUI scenarios. |
+| omp | Explicit MCP calls. The optional native extension also forwards gated tools and ask dialogs. | [omp setup](docs/public/agents/omp.md). Offline installer checks. |
+| Cursor | Explicit MCP calls. Cursor retains its own permission prompts. | [Cursor setup](docs/public/agents/cursor.md). Dedicated installer. Not covered by compatibility checks. |
+| Hermes Agent | Explicit MCP or CLI calls. A background terminal job can wake the originating session for decisions or notice replies. | [Hermes setup](docs/public/agents/hermes.md). No permission interception. |
+| Gemini CLI | Explicit MCP calls in a trusted project. | [Gemini CLI setup](docs/public/agents/mcp.md). Recorded MCP traffic and live TUI scenarios. |
+| OpenCode | Explicit MCP or CLI calls. The optional OpenCode 2 plugin wakes the session for decisions and written notice replies, without gating tools. | [OpenCode setup](docs/public/agents/mcp.md#opencode). Recorded MCP traffic and live TUI scenarios. |
+| Other agents, including Amp | Use a compatible stdio MCP client, or gate an action in your own shell script or harness. | [Custom harness guide](docs/public/agents/custom.md) and [shell/CI guide](docs/public/agents/shell-ci.md). Compatibility depends on the client. |
+
+For end-of-turn notices and which agents can resume after a reply, see [agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md).
+
+---
+
 Source: [docs/public/cli.md](docs/public/cli.md)
 
 # CLI and daemon reference
@@ -1263,7 +1471,7 @@ handup flood                 # sources sending a flood of requests, with mute/cl
 handup flood clear --agent A --session S  # dismiss its notices, deny its other pending requests
 handup mute --agent A --for 1h  # silence a source's notifications (--session, --dismiss-notices); bare: list
 handup unmute <id>           # or --all
-handup report                # support page in the browser; --feature, --question, --print
+handup report                # support page in the browser; --feature, --question, --print, --diagnostics
 handup version --plain       # alias: handup v
 handup update               # newer release? script installs replace themselves; others print the command (exit 7)
 handup update --check --json # report only, never install
@@ -1276,9 +1484,9 @@ handup config unset output_format  # back to the default
 handup config toggle no_color
 handup config validate      # check the active config, or a given path
 handup setup                 # first run: service, every detected agent, agent skill; --dry-run
-handup integrate all         # every detected agent: Claude Code, Codex, Cursor, omp
+handup integrate all         # every detected agent: Claude Code, Codex, Cursor, Hermes, omp
 handup integrate --list      # detected agent homes and installed handup entries
-handup prompt               # generic instructions; --agent claude|codex|cursor|omp tailors them
+handup prompt               # generic instructions; --agent claude|codex|cursor|omp|hermes tailors them
 handup skill install         # bundled agent skill; --agent claude|codex, --project, --dir, --dry-run
 handup skill uninstall       # removes only a handup-installed skill
 handup completion zsh        # bash, zsh, fish, powershell, elvish
@@ -1321,7 +1529,7 @@ line per step:
    service is left as is, and the step is skipped when a daemon already runs
    outside the service. `handup service install` itself keeps a changed
    service file as `.bak`; on Windows `handup service` exits with an error.
-2. `handup integrate all`: connects every detected agent, as described below.
+2. `handup integrate all`: connects Claude Code, Codex, Cursor, Hermes and omp when detected.
 3. `handup skill install`: installs the generic skill and, when Claude Code or
    Codex is detected, their agent-specific copies. An existing skill directory
    that handup did not install is left alone and reported as skipped.
@@ -1435,18 +1643,29 @@ agent-home detection as `--list`:
 - Claude Code: `~/.claude/` or `~/.claude.json`.
 - Codex: `$CODEX_HOME/`, default `~/.codex/`.
 - Cursor: `~/.cursor/`.
+- [Hermes Agent](docs/public/agents/hermes.md): `~/.hermes/` (`config.yaml`, MCP only).
 - omp: `$PI_CODING_AGENT_DIR/`, default `~/.omp/agent/`.
 
 Missing config files in detected homes are created by the normal installer.
-It installs hooks plus MCP for Claude Code and Codex, and MCP only for Cursor
+It installs hooks plus MCP for Claude Code and Codex, and MCP only for Cursor, Hermes
 and omp. For omp, an existing `extensions/handup.ts` is upgraded safely; no
 tool-gating extension is added by default. A customized or unknown
 `extensions/handup.ts` fails validation, so no agent is written until you move
 it aside. Add gating explicitly with
 `handup integrate omp` (see [omp](docs/public/agents/omp.md) for the approval policy).
-`--no-mcp` keeps hooks/existing extensions only and skips Cursor and MCP-only
-omp. Individual targets remain `claude`, `codex`, `omp` and
-`mcp --client claude-code|codex|cursor|omp`.
+`--no-mcp` keeps hooks/existing extensions only and skips Cursor, Hermes and MCP-only
+omp. Individual targets are `claude`, `codex`, `hermes`, `omp`, `opencode` and
+`mcp --client claude-code|codex|cursor|omp|opencode|hermes`.
+
+`handup integrate hermes` is shorthand for `handup integrate mcp --client hermes`.
+Its preview shows the config path only. See [Hermes Agent](docs/public/agents/hermes.md)
+for supported YAML layouts and the required per-call MCP `session`.
+
+`--list` also reports [OpenCode](docs/public/agents/mcp.md#opencode), but `all` never
+changes it, even on uninstall. Use `handup integrate opencode` for MCP plus
+the OpenCode 2 wake plugin, or `--no-mcp` for the plugin alone. These commands
+show paths rather than file contents and refuse a customized or symlinked plugin.
+They don't gate native tools.
 
 All selected agents are validated before any file is written. Invalid config
 aborts all writes, but validation continues to report every failed agent.
@@ -1460,12 +1679,14 @@ permissions are preserved, JSON key order is retained, and files changed since
 planning are refused with "changed during install" instead of overwritten.
 The final summary reports each agent as installed, already up to date, removed,
 skipped or failed; dry-run outcomes are marked as previews.
-`--uninstall` selects every agent with an installed handup entry. Exit 0 means
+`all --uninstall` selects the agents above with installed handup entries. Exit 0 means
 success, including no detected agents or nothing installed; exit 4 means an
 agent failed. `--client` and `--list` are rejected with `all` (exit 4). Bare
 `handup integrate` requires a target and suggests `all` or `--list`.
 
 ## Exit codes and output
+
+During a daemon restart, `handup wait ID` retries the connection for up to a minute and resumes waiting on the same request. The same applies to `ask --wait` once the daemon has created the request. If the daemon stays unreachable, the waiter exits with code 4.
 
 | Exit | Meaning |
 | --- | --- |
@@ -1497,12 +1718,12 @@ label, so it may contain colons (`--option "a:Option A: fast"`). A label that
 itself ends in `:approve` or `:deny` needs an explicit outcome
 (`--option "run:Run:deny:approve"` is the label `Run:deny`).
 
-`handup notify --title T [--summary S] [--preview TYPE:PATH]... [--session ID]
-[--session-title NAME] [--timeout D] [--dedupe-key K] [--agent A] [--cwd DIR]
+`handup notify --title T [--summary S] [--preview [TYPE:]PATH ...] [--session ID]
+[--session-title NAME] [--model ID] [--effort LEVEL] [--timeout D] [--dedupe-key K] [--agent A] [--cwd DIR]
 [--json]` is the CLI form of the MCP `notify` tool: it submits a `kind: info`
 notice (the same request as `ask --kind info`), prints it and exits 0 at once.
 Put the message text in `--summary` under the one-line `--title`; there is no
-body or message option. Previews use the same `TYPE:PATH` syntax as `ask`.
+body or message option. Previews use the same `[TYPE:]PATH` syntax as `ask`.
 
 `--kind info` submits a notice that needs no reply: it gets **OK** (`ok`,
 approve outcome) and **Dismiss** (`dismiss`, deny outcome) options,
@@ -1514,6 +1735,12 @@ Do not `--wait` on a notice; `handup notify` never waits, and agents with MCP ca
 reply is delivered once through `POST /v1/notice-replies` (MCP, the omp
 extension and Claude Code hooks claim it; see
 [notice replies](docs/public/agents/mcp.md#notice-replies)).
+
+In [Hermes](docs/public/agents/hermes.md), start `handup wait ID --hermes --json` in a
+background terminal with completion notifications for each pending decision
+or desired notice reply. It requires `HERMES_SESSION_ID` and a matching Hermes
+request. For notices it returns `{id, kind, notice_replies}`; dismissal can
+produce an empty list. This is never permission.
 
 Desktop **Run** decisions carry `run_result`. `handup wait ID --json` (and
 `ask --wait --json`) includes it at the top level beside `id` and `status`;
@@ -1527,11 +1754,58 @@ but `ask --wait`, `wait`, `status` and `show` exit **5** for a decision carrying
 `run_result.exit_code` and `error`, and **do not run the command again**.
 See [MCP's result contract](docs/public/agents/mcp.md#desktop-run-results) for the fields.
 
+## File questions
+
+```sh
+handup ask --title 'Which cover?' --pick a.png b.png c.png --wait --json
+handup ask --pick-many take1.wav take2.wav take3.wav --wait --json
+handup ask --compare before.pdf after.pdf --wait --json
+```
+
+`--pick` and `--compare` ask for one file; compare puts alternatives side by
+side where space permits. `--pick-many` requires one or more. Supply 2–32
+distinct regular file paths (up to 512 bytes each; no stdin, directories
+or `TYPE:` prefixes).
+The title is optional. These shortcuts create a question without free text;
+don't combine them with `--request`, `--command`, `--run-timeout` or `--option`.
+Extra `--preview` files are context, not choices.
+
+On `status: answered`, `ask --wait --json` and `wait ID --json` return
+`selected` (e.g. `["b.png"]`) alongside `fields.answers.answer.selected`.
+These are the paths as supplied, not copies of the snapshots. A path may
+have changed since review. Decline returns `denied`, not a selection.
+
+To choose **sets of files**, reference the request's `previews` by zero-based
+index in each option's `files` array. JSON previews come first, then files
+appended on the command line in order. Each index must exist and occur at most
+once per option.
+
+```sh
+handup ask --request - --preview a.png a.wav b.png b.wav --wait --json <<'JSON'
+{
+  "title":"Choose a cover and intro","kind":"question",
+  "input":{"questions":[{"id":"set","question":"Which pair?","compare":true,
+    "options":[{"label":"A","files":[0,1]},{"label":"B","files":[2,3]}]}]},
+  "options":[{"id":"submit","label":"Submit","outcome":"approve"},
+             {"id":"deny","label":"Decline","outcome":"deny"}]
+}
+JSON
+```
+
+Read `fields.answers.set.selected` for the chosen **labels**, not paths.
+`compare: true` requires at least two options, all backed by previews, and
+cannot combine with `multi: true`. Use `multi` instead to select several sets.
+See [keyboard controls](docs/public/desktop.md#file-choices) and [MCP](docs/public/agents/mcp.md#file-questions).
+
 ## Previews and limits
 
 Preview types: `text`, `markdown`, `code`, `diff`, `files`, `command`, `json`,
-`html`, `image`, `video`, `audio`, `file`, `pdf`, and `email`. Repeat
-`--preview TYPE:PATH`, or use `TYPE:-` for stdin. `email:FILE` reads an email
+`html`, `image`, `video`, `audio`, `file`, `pdf`, and `email`. On `ask` and
+`notify`, `--preview a.png b.wav notes.md` detects each file's type from bytes
+and extension, as do file questions. Unknown text displays as text, other
+unknown files as generic files. Commands and email are never inferred.
+Repeat `--preview` or mix bare paths with `TYPE:PATH` to override detection.
+Use `TYPE:-` for stdin (`-` alone for text). `email:FILE` reads an email
 draft JSON object and also sets it as the editable `input` (see
 [email drafts](docs/public/agents/email.md)). Files are uploaded as
 immutable, SHA-256-addressed blobs. Directories use `files` previews; an
@@ -1543,6 +1817,24 @@ snapshots Git's unified diff, named `git.diff`. MIME is sniffed from bytes and e
 A stdin preview has no file name, so it is stored as `stdin.<ext>` (`stdin.md`,
 `stdin.diff`, `stdin.json`, `stdin.html`, `stdin.txt` for text and code); that
 name and extension decide the app the human's **Open** hands it to.
+For a file or directory preview, handup records its absolute path with the
+preview; the human's **Copy** menu offers it (and the path relative to the
+request's repo or working folder) next to the file name, contents and request
+ID. Stdin and inline previews have no path.
+
+With `handup ask --request -`, put inline preview text in the `inline` field,
+for example `"previews": [{"type": "markdown", "inline": "# Review notes"}]`.
+Each `--preview [TYPE:]PATH` appends a file preview after the previews in the
+request JSON, in flag order. The request uses stdin, so each preview flag
+needs a path.
+
+The JSON owns the request content. `--request -` rejects `--title`,
+`--summary`, `--kind`, `--risk`, `--option`, `--git-diff`, `--command`,
+`--timeout`, `--on-timeout` and `--dedupe-key` before submitting anything,
+even when a value matches the default; set those fields in the JSON instead.
+It still accepts `--preview [TYPE:]PATH ...`, `--callback-url`, `--run-timeout`,
+the [source flags](docs/public/cli.md#request-source) (`--agent`, `--session`,
+`--session-title`, `--model`, `--effort`, `--cwd`), `--wait` and `--json`.
 
 Inline JSON-request previews over `previews.inline_max` (64 KiB) move into
 blobs. Limits: 512-byte title, 64 KiB summary/input, 64 previews, 32 choices,
@@ -1562,9 +1854,54 @@ blobs, when `ffmpeg` is not on `PATH` or cannot decode the file, and when
 `previews.video_posters` is `false` (default `true`; applies live), and `410`
 like the blob route once retention removed the file.
 
-Sources auto-detect cwd, Git root/branch and host. `--agent`, `--session`, and
-`--cwd` override self-declared, **unverified** provenance, including with
-`--request -`; explicit JSON source fields are otherwise preserved.
+## Request source
+
+`handup ask` and `handup notify` fill missing `source.agent` and
+`source.session` from the calling shell. For each field, the command-line
+flag takes precedence over a value in `ask --request -` JSON, followed by
+the environment. A recognized agent name from `--agent` or JSON limits
+session lookup to that agent's variable. For example, `--agent omp` and
+`--agent omp-coding-agent` both use `PI_SESSION_ID` and preserve the supplied
+agent name. If the variable is missing or blank, the session stays unset.
+With only `--session` or a JSON session, the CLI fills the agent only when
+the detected session ID matches the supplied ID. For a custom agent name, supply
+the session with `--session` or `source.session` in the request JSON.
+Otherwise its session remains unset.
+
+| Shell variable, in fallback order | Default agent |
+| --- | --- |
+| `CODEX_THREAD_ID` | `codex` |
+| `CLAUDE_CODE_SESSION_ID` | `claude-code` |
+| `GEMINI_SESSION_ID` | `gemini` |
+| `CURSOR_AGENT_CHAT_ID` | `cursor` |
+| `OPENCODE_SESSION_ID` | `opencode` |
+| `PI_SESSION_ID` | `omp` |
+| `HERMES_SESSION_ID` | `hermes` |
+
+With multiple nonblank variables on Linux, handup compares the IDs with the
+parent processes' environments to find the one set closest to the calling
+shell. For example, an omp shell launched from Codex can inherit
+`CODEX_THREAD_ID` and add `PI_SESSION_ID`. The added ID identifies the
+inner omp session. The table order breaks ties among IDs set together and
+applies when ancestry is unavailable, including on macOS and Windows.
+Pass `--session` to resolve an ambiguous match. A shell with none of these
+variables leaves both defaults unset.
+
+omp exports `PI_SESSION_ID` in its Bash tool. Shell export and agreement
+with hook IDs still need live confirmation for Claude Code, Codex, Gemini CLI
+and Cursor. To check your version, run `handup notify --title x --json` in
+the agent's shell tool and compare `source.session` with the hook's session
+ID (Cursor's `conversation_id`). OpenCode 2.4.5 exports `OPENCODE_SESSION_ID`,
+which matched the plugin's tool hook `sessionID` in a live check.
+Whether it matches the plugin's `session.idle` event `sessionID` still needs
+live verification. If the session ID is missing or blank and `OPENCODE` or
+`OPENCODE_PID` is set, automatic detection leaves the agent and session unset.
+
+Source fields are self-declared, **unverified** provenance. The CLI also
+detects cwd, Git root/branch and host. Both commands accept `--cwd`,
+`--session-title`, `--model` and `--effort`. When supplied, the model
+(for example `anthropic/claude-opus-5-5`) and reasoning effort
+(for example `medium`) appear in the [session details](docs/public/desktop.md#session-details).
 
 ## Timeouts, dedupe and durability
 
@@ -1668,6 +2005,7 @@ handup config set keys.approve shift+y
 handup config set keys.help f1
 handup config set updates.check false        # no daily update check or notice
 handup config set updates.auto_install true  # daemon installs it when idle (install-script copies only)
+handup config set crash_reports.auto_send true  # send crash reports without asking (default false)
 handup config get keys.approve
 ```
 
@@ -1759,7 +2097,7 @@ or History), including unchanged defaults and built-in keys. `mod` conflicts
 with both the equivalent `ctrl` and `meta` binding, so the config works across
 platforms. Disjoint-view actions may share a key. Built-in `Esc`, `Enter`,
 arrows/Shift+arrows, `g`, `Home`/`End`, `Space`, `Tab`, `Backspace`, `1`–`9`,
-`[`/`]`, `{`/`}`, and `mod+enter` remain reserved where they apply and cannot be remapped
+`[`/`]`, `{`/`}`, the zoom keys (`mod+=`, `mod++`, `mod+-`, `mod+0`) and `mod+enter` remain reserved where they apply and cannot be remapped
 (`mod+shift+enter` is free). `g` and `Home` are reserved for `first`, and
 `End` for `last` even if `last` is remapped; Home/End also move through question
 answers. A conflict with Home/End names `first`/`last`, respectively.
@@ -1856,15 +2194,25 @@ handup storage clean history --older-than 30d  # resolved requests, audit, unsha
 handup storage clean files --older-than 1w     # only files; decisions and audit stay
 handup storage clean history --keep 100        # all but the newest 100 resolved requests
 handup storage clean history --all --json      # every resolved request
+handup storage clean history --agent codex --kind info --older-than 7d
+handup storage clean files --session build-42 --all
 ```
 
+Both targets accept optional filters. `--agent` matches the exact source agent
+and `--session` matches the exact session ID. `--kind` accepts `approval`
+(command, edit, review and custom requests), `question`, or `info` (also
+`notice`). A request must match every supplied filter. In the examples above,
+the first filtered cleanup removes only Codex notices resolved more than seven
+days ago. The second removes files used exclusively by resolved requests from
+session `build-42`.
+
 `clean` needs `--older-than DURATION` (at least `1d`, rounded down to whole days),
-`--keep N` (keep the newest N resolved requests; with `--older-than`, both
+`--keep N` (keep the newest N matching resolved requests; with `--older-than`, both
 apply) or `--all`. Requests resolved in the same millisecond as the last one
 kept stay too. It starts a background cleanup on the daemon, follows its progress
 and prints what it removed; it exits 0 when the cleanup finished and 1 when it
-was cancelled or failed. Pending requests are never touched, nor files a pending
-(or, for `files`, a newer) request references. `history` deletes resolved
+was cancelled or failed. Pending requests and files referenced by any request
+outside the cleanup scope stay. `history` deletes resolved
 requests with their audit events and the files no remaining request uses;
 `files` removes only files and keeps the metadata, so later downloads return 410
 Gone. Only one cleanup runs at a time (409 otherwise). It works in small
@@ -1877,8 +2225,8 @@ Storage endpoints (local, plus the paired-device scope noted):
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /v1/storage` | Usage, retention, running or last cleanup. `view` |
-| `GET /v1/storage/estimate?target=history\|files&older_than_days=N&keep_newest=N` | What a cleanup would remove now (requests, files, approximate bytes); `0`/absent disables each limit (both = every resolved request). `view` |
-| `POST /v1/storage/cleanup` | Body `{target, older_than_days?, keep_newest?}`; 202 with the job, 409 with the running `job`. `decide` |
+| `GET /v1/storage/estimate?target=history\|files&older_than_days=N&keep_newest=N` | Accepts optional `agent`, `session` and `kind` query parameters. Returns matching requests, files and approximate bytes. Zero or absent disables each age/count limit. `view` |
+| `POST /v1/storage/cleanup` | Body `{target, older_than_days?, keep_newest?, agent?, session?, kind?}`; 202 with the job, 409 with the running `job`. `decide` |
 | `GET /v1/storage/cleanup/{id}` | Progress: `state` (`running`, `done`, `cancelled`, `failed`), `done`/`total`, deleted counts, `bytes_freed`, `compacting`. `view` |
 | `POST /v1/storage/cleanup/{id}/cancel` | Stops after the current batch; what was removed stays removed. `decide` |
 | `PUT /v1/storage/retention` | Body `{keep_days?, files_keep_days?}` (0–36500, 0 = forever / with request). Saves to the daemon's config file and applies without a restart; a shorter period starts a cleanup at once (`job` in the response, null if another cleanup runs). `decide` |
@@ -1900,6 +2248,15 @@ directory next to `token`.
 `daemon.listen` must be loopback; remote access is a separate listener
 (`remote.mode`) that accepts paired device tokens and named submit tokens. See
 [remote access](docs/public/remote.md) and the generated [OpenAPI](docs/public/openapi.json).
+
+`GET /v1/sessions/summary?session=ID[&agent=A]` returns
+`{requests, pending, first_at, last_at}` for one session: how many requests it
+has sent (pending and kept history), how many are still pending, and the Unix-ms
+time of the first and latest (`null` with no requests). `agent` narrows the match
+to one agent. Paired devices need `view` scope.
+
+`GET /v1/diagnostics` is local only (paired devices get 404); see
+[crash reports and diagnostics](docs/public/cli.md#crash-reports-and-diagnostics).
 
 ### Delete requests
 
@@ -1954,7 +2311,7 @@ need `view`, included in `decide`). Each JSON message has `type` and its payload
 
 | `type` | Payload |
 | --- | --- |
-| `request.created`, `request.decided`, `request.expired`, `request.cancelled` | `request`: the request with its current status; an auto-handled request arrives already decided |
+| `request.created`, `request.decided`, `request.expired`, `request.cancelled` | `request`: the request with its current status; an auto-handled request arrives already decided. The last three also carry `waited`: an active or recent `/wait` long poll (3s grace), not confirmation of receipt ([hooks](docs/public/integrations/hooks.md)) |
 | `request.updated` | `request`: desktop run started, stop requested, claim released or interrupted (`request.run`) |
 | `request.deleted` | `request`: the removed request's last snapshot; remove it from lists/caches. Pending deletions emit `request.cancelled` first |
 | `yolo.changed` | `yolo`: the mode and timer after a change or timer expiry |
@@ -2087,6 +2444,39 @@ shows the last check, an available version and the last failure (WARN), and
 `handup version` adds a line when a newer release is known. Neither contacts the
 network. The feed is `https://gethandup.dev/updates/releases.json`, with GitHub
 Releases as the fallback.
+
+## Crash reports and diagnostics
+
+Nothing about a crash or your machine is sent unless you say so. If the daemon
+or the desktop app panics, a redacted crash file (version, platform, panic
+message, location and backtrace; no tokens, license keys, emails, hostnames or
+home paths, and no request contents) is written to `<state dir>/crashes`; the
+newest five are kept. The next time the daemon starts, the inbox shows one
+request, **handup crashed last time — send report?**, with the exact text:
+
+| Answer | Effect |
+| --- | --- |
+| **Send** | Posts the reports to the support endpoint at gethandup.dev and deletes the files |
+| **Always send** | Sends, and sets `crash_reports.auto_send: true` so later crashes are sent at the next start without asking |
+| **Don't send** | Deletes the files and sends nothing |
+
+Cancelling or letting it expire keeps the files and asks again at the next
+start. A failed send keeps the files and posts an info notice.
+`crash_reports.auto_send` (default `false`) is the only setting; turn it off
+again with `handup config set crash_reports.auto_send false`.
+
+`handup report --diagnostics` (not with `--feature` or `--question`) prints a
+diagnostics text to stderr and opens the support page with it in the URL
+fragment, which the browser never sends. The page shows a preview and an
+**Include diagnostics** checkbox, ticked for `--diagnostics`, and sends the
+text only when it is ticked. The text is at most 48 KiB: handup version and
+platform, `handup doctor --json`, the effective config and the daemon log tail,
+with tokens, license keys, emails, hostnames and home paths redacted. It never
+holds request contents, previews or decisions. **Report a bug** in the desktop
+app attaches the same text, unticked; on the **Something went wrong** screen it
+adds the error message and stack. The same text is
+local `GET /v1/diagnostics` (`{"text": …}`); paired devices get 404, so phones
+and remote browsers report without it.
 
 ## Uninstall
 
@@ -2884,6 +3274,19 @@ or a paired device with **Can decide** access; view-only devices cannot delete.
 See [CLI delete](docs/public/cli.md#delete-specific-requests) and the
 [HTTP endpoint](docs/public/cli.md#delete-requests).
 
+## Session details
+
+Click the agent chip on the preview card (its **Source** tab, in **Compact**
+density) or the agent line in the **Comfortable** header to see who is asking:
+the agent, its model (for example `anthropic/claude-opus-5-5`), reasoning
+effort, session name, and session ID with a copy button. It also shows how many
+requests that session has sent, how many are still pending, and when the first
+and latest arrived. Fields the agent did not send are left out. Agents send
+model and effort through the omp extension, Codex hooks, MCP tools and
+`handup ask`/`handup notify --model --effort`; all of it is self-declared and
+unverified, except the integration name on a token. The counts come from
+[`GET /v1/sessions/summary`](docs/public/cli.md#previews-and-limits).
+
 ## Run a command
 
 Run is offered only for a request with exactly one command preview and one
@@ -3022,7 +3425,7 @@ capture; `Tab` leaves it. A taken key is refused inline, naming the other action
 change that action first or choose another key. **Reset** restores one changed
 row (unless its default is now taken); **Reset all** restores every default.
 `Esc`, `Enter`, arrows (including Shift+arrows), `g g`, `Home`/`End`,
-`Space`, `Tab`, `1`–`9`, `Backspace`, `[`/`]`, `{`/`}`, and `Ctrl+Enter`/`⌘+Enter` are built in and cannot be
+`Space`, `Tab`, `1`–`9`, `Backspace`, `[`/`]`, `{`/`}`, `Ctrl+Enter`/`⌘+Enter` and the zoom keys are built in and cannot be
 remapped. `g` and `Home` stay reserved for the first request; `End` stays
 reserved for the last even if you change `Shift+G`. Home/End also move to the
 first/last answer while choosing a question's answers.
@@ -3057,7 +3460,7 @@ and view-only devices show a read-only list. You can also use
 | `f` | Focus a question's reply box, else the feedback box (`Esc` leaves it; Enter inside it is a newline, `Ctrl+Enter` sends) |
 | `r` | Run / Run as admin (desktop app, eligible command requests) |
 | `u` | Undo the newest decision still waiting to be sent; press again for the one before |
-| `Enter` | On a question, submit once every question is answered (a question's only choice, such as OK, counts as answered, so an OK-or-reply question submits without typing); otherwise step into the first open question's answers (`↑`/`↓` or `j`/`k` move, `Space` or `Enter` chooses, `Tab` goes to the next field, `Esc` returns to the list). Enter never moves into a reply box: press `f`. On a notice, OK; otherwise like `o` |
+| `Enter` | On a question, submit once every question is answered (a question's only choice, such as OK, counts as answered, so an OK-or-reply question submits without typing); otherwise step into the first open question's answers (`↑`/`↓` or `j`/`k` move, `Space` chooses, `Enter` chooses ordinary options but inspects [file choices](docs/public/desktop.md#file-choices), `Tab` goes to the next field, `Esc` returns to the list). Enter never moves into a reply box: press `f`. On a notice, OK; otherwise like `o` |
 | `o` | Open the file on screen in its default app (in a file bundle, the file picked in the list); an inline text, Markdown, code, diff, JSON or HTML preview opens as a temporary copy |
 | `[` / `]` | Previous / next file within a file bundle or multi-file diff; otherwise previous / next preview (also in History; wraps) |
 | `{` / `}` | Previous / next preview, even when the current preview has several files (also in History; wraps) |
@@ -3066,6 +3469,7 @@ and view-only devices show a read-only list. You can also use
 | `PageDown` / `PageUp` | Scroll the request on screen down / up a screen (also in History) |
 | `p` | Widen the preview (hide the list); `p` or `Esc` to go back |
 | `t` | Toggle light/dark theme |
+| `Ctrl+=` or `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset to 100% (`⌘` on macOS; works anywhere, even while typing; built in) |
 | `m` | Devices (desktop app) |
 | `?` | Show the shortcuts (the sheet also links **Report a bug**) |
 
@@ -3111,7 +3515,7 @@ summary with **OK** and **Dismiss** actions, which send no reply.
 header opens a dialog with collapsible **Appearance**, **Decisions**, **Sync**,
 **Read aloud**, [**Dictation**](docs/public/desktop.md#dictation), [**Storage**](docs/public/desktop.md#storage), [**License**](docs/public/license.md), **Test**, **Keyboard shortcuts**,
 [**Help & feedback**](docs/public/index.md#report-a-bug-or-request-a-feature), [**Updates**](docs/public/desktop.md#updates) and **About** groups. **Appearance** sets the theme (System,
-Light, Dark), color palette, density, and layout. **Decisions** holds the undo
+Light, Dark), color palette, density, layout, and zoom. **Decisions** holds the undo
 window, approve button side, **Swipe cards** on narrow screens (on by default),
 and the desktop-only **Focus on new requests** switch and **Show output after Run**.
 **Sync** holds **Resync while open** (Off, 10s, 15s, 30s, 1m, 5m; default
@@ -3121,6 +3525,10 @@ quietly refetches its queue on that timer in case a live update was missed.
 **About** lists the app version, commit, build date, platform, the daemon's
 version and commit (or **unreachable**), and the license state; **Copy** puts
 all of it on the clipboard as plain text for a bug report.
+**Report a bug** attaches the daemon's redacted diagnostics to the support page,
+unticked: they are sent only if you tick **Include diagnostics** there. If the
+app crashes, the daemon asks at its next start whether to send the crash report;
+see [crash reports and diagnostics](docs/public/cli.md#crash-reports-and-diagnostics).
 **Keyboard shortcuts** lets you edit the [keys](docs/public/desktop.md#keys) this device can use when
 connected locally or with `decide` scope and using a fine pointer. On touch/coarse-pointer
 or view-only devices it is read-only; touch screens also list the gestures:
@@ -3135,12 +3543,17 @@ preview of each choice: **Compact** (default) shows expiry, agent, and location
 as small tabs on the preview, **Comfortable** shows them in a roomy header, and
 **Ultra-compact** also trims list rows and headers. The risk badge always sits
 in the request header. Density applies inside every layout. Theme, palette,
-density, layout, pane sizes, undo window, Approve button side and resync timer are saved per device.
+density, layout, zoom, pane sizes, undo window, Approve button side and resync timer are saved per device.
+
+**Zoom** (**Settings → Appearance → Zoom**, or `Ctrl+=` / `Ctrl+-` / `Ctrl+0`,
+`⌘` on macOS) scales text, previews, images and HTML previews together, in 10%
+steps from 70% to 200%. **−**, **+** and **Reset** do the same as the keys. It
+is saved on this device and never sent to the daemon.
 
 **Settings → Appearance → Layout** opens its own page with a preview of each choice:
 
 - **Split** (default): the list sits beside the request in windows at least
-  56rem (896px) wide. Narrower windows, such as one tiled to half the screen,
+  56rem (896px at 100% zoom) wide; zooming in raises that, so a narrow window at large zoom switches to one pane. Narrower windows, such as one tiled to half the screen,
   work like phones: open a request from the list, then go back to the list.
   History works the same way.
 - **Stacked**: the list sits above the request, including on phones.
@@ -3161,6 +3574,21 @@ request titles wrap to two lines, preview tabs scroll sideways (arrows and edge
 fades show when tabs overflow; wheel or drag to scroll), the files and
 diff file lists sit above the content, and diffs start unified (switch to split
 with the toggle) when the preview is under 768px.
+
+A request title that doesn't fit (one line in a wide pane, two in a narrow one)
+ends in "…": click it to show the whole title, click again to collapse it.
+Hover any title, in the list or the request view, to see it in full as a
+tooltip. On a phone, tap the title.
+
+A request with one preview shows no tab: a single header row carries the
+file's title, type and size, plus **Raw** (where available), **Open**,
+**Download** and **Copy**. With several previews the tabs stay, and the row
+under them shows the **n of N** counter instead of repeating the name. **Copy**
+(also on each file of a bundle) copies the absolute path, the path relative to
+the request's repo or folder (else `~/`), the file name, the contents of text
+files, the rendered text of Markdown and HTML, a `file://` URL, and the request
+ID; the web inbox adds a link to the request. Path entries appear only for
+previews the agent sent from a file.
 
 Previews and multi-file bundles/diffs also have **Previous** / **Next** buttons
 around an **n of N** counter. They wrap at either end. Use `[` / `]` for files
@@ -3417,10 +3845,13 @@ the cleanup then starts at once.
 their audit events and files) or **Files only** (decisions and the audit log
 stay). **Older than** offers **1 day**, **1 week**, **1 month** or **3 months**
 (counted from when each request was resolved), **Keep newest 100** (requests
-only: every resolved request except the newest 100), or **All**. Options that
-would delete nothing are disabled with the reason, for example "Nothing was
+only), or **All**. Enter an exact **Agent** name or **Session** ID, or choose a
+**Request kind** (Approval, Question or Notice) to narrow this cleanup. All
+selected filters apply together. **Keep newest 100** keeps the newest 100
+matching resolved requests. Options ruled out by the computer's total resolved
+count or oldest resolution are disabled with the reason, for example "Nothing was
 resolved more than 1 week ago."; **All** always stays. **Review cleanup** shows
-an inline estimate that names where it deletes ("Delete on this computer: 12
+an inline estimate for the selected filters that names where it deletes ("Delete on this computer: 12
 requests …", approximate size) with **Delete** and **Cancel**. Pending requests
 always stay. The cleanup runs in the background on the daemon: a progress bar
 shows what was removed, then "Compacting the database…" while freed space
@@ -3484,12 +3915,39 @@ windowrule = float, title:^(handup: next request)$
 
 ## Previews
 
+Multiple attachments made up entirely of images, audio, video, PDFs, generic
+files or text, Markdown, JSON and code files with paths open in an overview.
+Images form a gallery; audio clips have inline
+players. Starting a clip pauses the previous one. Use **Detailed view** for
+the regular preview controls and **Show all files** to return. Browsing
+attachments doesn't answer a question.
+
+### File choices
+
+On a [file question](docs/public/cli.md#file-questions), click the thumbnail or label to
+select a choice, including all files grouped under that label. **Expand**
+opens one file without selecting it. Compare shows alternatives side by side
+where space permits. **Submit** sends your selection.
+
+With a choice focused:
+
+- Move with arrows or `h`/`j`/`k`/`l`; `g`/`G` or `Home`/`End` jump to first/last.
+- `Enter` inspects the first file or plays/pauses media. In an audio-only
+  list (not compare), `←`/`→` or `h`/`l` seek five seconds in a loaded player.
+- `Space` chooses or toggles; `1`–`9` pick by number. In the expanded view,
+  `←`/`→` or `h`/`l` browse files, **Select** chooses the current file's
+  group, and `Esc` closes the view. Playback controls keep their own keys.
+
+### Individual previews
+
 Image previews keep preview navigation (when there is more than one preview),
 the file title, **Open** / **Download**, and image size controls in one row when
-the preview pane is wide enough. In narrow panes, the size controls stay visible
+the preview pane is wide enough. In narrow panes, the size controls sit
 over the bottom-right of the image, without hovering. **Fit** fits the image to
 the pane; **−** / **+** zoom out or in, and the percentage button returns to the
-selected scale (100% initially). Images inside file bundles use the same
+selected scale (100% initially). **×** hides the size controls and returns to
+Fit; a small magnifier button brings them back. The choice is saved on this
+device; touch screens start with them hidden. Images inside file bundles use the same
 controls with one set of file actions, not a second file toolbar.
 
 HTML previews load from a separate `handup-preview:` origin inside a sandboxed
@@ -3661,7 +4119,7 @@ sudo apt install ./handup_*.deb
 Download `handup-<version>-1.x86_64.rpm` (or `.aarch64.rpm`), then:
 
 ```sh
-sudo dnf install ./handup-*.rpm
+sudo dnf install ./handup-[0-9]*-1.*.rpm
 ```
 
 ### Alpine
@@ -3853,8 +4311,9 @@ These Windows bugs are fixed for the next release. Until you can upgrade:
 ## Android
 
 Download `handup-android_<version>_arm64.apk` on the phone, allow your browser
-to install unknown apps when Android asks, and open it. Pair it with
-`handup pair` on the computer. The app then updates itself; see
+to install unknown apps when Android asks, and open it. To pair it, turn on
+remote access on the computer with `handup remote tailscale`, then run
+`handup pair`. The app then updates itself; see
 [Updates](docs/public/downloads.md#updates) and [mobile](docs/public/mobile.md#install-android).
 
 ## Self-hosted relay
@@ -3948,6 +4407,8 @@ failed automatic update gives one notice per failed version; the details are in
 **Settings → Updates** and `handup doctor`. After an app update, a **What's
 new** card shows the release notes. Turn the daemon's check off with
 `handup config set updates.check false`; see [privacy](https://gethandup.dev/privacy).
+Crash reports are separate and opt-in: the daemon asks before sending one
+(`crash_reports.auto_send`, off by default).
 
 After updating the binary by hand (`handup update` already restarts the
 daemon's user service):
@@ -4040,7 +4501,7 @@ Git, Rust or the source.
 
 `handup setup` starts handup in the background (on Windows, see
 [downloads](docs/public/downloads.md#windows) instead), connects every agent it finds
-(Claude Code, Codex, Cursor, omp) and installs the handup
+(Claude Code, Codex, Cursor, Hermes, omp) and installs the handup
 [agent skill](docs/public/agents/skill.md). It is safe to run again, and `--dry-run` shows
 what it would change. Restart your agents, then try it:
 
@@ -4059,19 +4520,21 @@ left. See [License and trial](docs/public/license.md).
 
 ```sh
 handup service install   # start handup in the background (not on Windows: run handup serve)
-handup integrate all     # connect every detected agent (--list shows what it found)
+handup integrate all     # Claude Code, Codex, Cursor, Hermes, omp
 handup skill install     # teach agents when and how to ask
 ```
 
 `integrate all` creates missing agent configs (with backups). Claude Code and
-Codex get hooks plus MCP; Cursor and omp get MCP only. An existing omp
+Codex get hooks plus MCP; Cursor, Hermes and omp get MCP only. An existing omp
 tool-gating extension is upgraded, but a new one is opt-in with
 `handup integrate omp`. Only one agent?
 
 - [`handup integrate claude`](docs/public/agents/claude-code.md)
 - [`handup integrate codex`](docs/public/agents/codex.md)
+- [`handup integrate hermes`](docs/public/agents/hermes.md)
 - [`handup integrate omp`](docs/public/agents/omp.md)
 - [`handup integrate mcp --client cursor`](docs/public/agents/cursor.md)
+- [`handup integrate opencode`](docs/public/agents/mcp.md#opencode) (OpenCode 2, separate opt-in, not part of `all`)
 
 Prefer a plugin? With the handup app installed, Claude Code
 (`/plugin marketplace add gethandup/handup`, then `/plugin install handup@handup`),
@@ -4083,7 +4546,7 @@ prompts; `handup setup` or `handup integrate` still does.
 
 Agents that don't load skills can use `handup prompt`, which prints
 instructions to paste into `AGENTS.md` or `CLAUDE.md`
-(`--agent claude|codex|cursor|omp` tailors them). Run `handup doctor` if
+(`--agent claude|codex|cursor|omp|hermes` tailors them). Run `handup doctor` if
 something doesn't work, and `handup help COMMAND` for every flag.
 
 ## How requests work
@@ -4100,8 +4563,7 @@ ask the desktop to stop a running one; see [Desktop](docs/public/desktop.md).
 
 ## Where to go next
 
-- [Agents](docs/public/agents/mcp.md): Claude Code, Codex, cursor, omp, MCP and shell/CI
-  setup, with the approval contract agents must follow.
+- [Supported agents](docs/public/agents/supported.md): compare native permission routing, MCP setup and compatibility coverage.
 - [Any agent or custom harness](docs/public/agents/custom.md): steps to add handup to your
   own agent loop, SDK app or framework over MCP, CLI or HTTP.
 - [Email drafts](docs/public/agents/email.md): ask before sending, let the human edit the
@@ -4147,9 +4609,21 @@ want a reply, your email.
 - Terminal: `handup report` (add `--feature` or `--question`). Over SSH, with
   `--print` or when output is not a terminal, it prints the URL instead of
   opening a browser.
+- Diagnostics: `handup report --diagnostics` prints redacted diagnostics to
+  the terminal (version, platform, `handup doctor --json`, effective config,
+  daemon log tail; never request contents) and opens the page with them in
+  the URL fragment, which your browser never sends. The page previews them and
+  sends them only if **Include diagnostics** is ticked. **Report a bug** in the
+  desktop app attaches the same text, unticked. Phones and remote browsers
+  cannot read it and report without it.
 - To paste exact build details into a report, open Settings → **About** and
   press **Copy**: it copies the app version, commit, build date, platform,
   daemon version and license state as plain text.
+
+If handup crashes, it asks in the inbox at the next start whether to send the
+redacted crash report; nothing is sent without your answer or
+`crash_reports.auto_send`. See
+[crash reports and diagnostics](docs/public/cli.md#crash-reports-and-diagnostics).
 
 ---
 
@@ -4333,6 +4807,12 @@ patterns are redacted in metadata and content. Source metadata and decision
 feedback can still contain sensitive information; choose trusted receivers.
 `url` uses the configured remote web origin when available, otherwise the native
 `deep_link`. Custom templates render with strict undefined-variable handling.
+
+`request.decided`, `request.expired` and `request.cancelled` carry `data.waited`:
+`true` means a `/wait` long poll was active or ended within the 3-second grace
+period between polls. This includes CLI and MCP waits, the omp extension and
+the OpenCode plugin. A relay can use this hint to reduce duplicates, but it
+does not prove the agent received the outcome.
 
 Desktop Run decisions include `data.decision.run_result` even when
 `include_content` is false: output tails are part of the decision, not preview
@@ -4727,9 +5207,18 @@ support@gethandup.dev and we will send you the license file.
 ## Trial
 
 The trial starts when the daemon first runs and is recorded in the data and state
-directories; reinstalling does not restart it. `handup license status` shows the
-days left. The apps show an inline banner above the inbox in the last 3 trial
-days and while a license is required; it never covers the decision buttons.
+directories and, in release builds, in a few small files elsewhere in your user
+profile and in your system's credential store (Secret Service on Linux, Keychain
+on macOS, Credential Manager on Windows). Reinstalling does not restart it, and
+neither does deleting the data and state folders or pointing handup at other
+ones: the earliest recorded start wins and any missing record is restored. If a
+location is missing, read-only, locked or unreachable, handup uses the others and
+never shows a prompt. The trial records hold only the start time and never leave
+your computer. `handup uninstall` and `handup license deactivate` leave the trial
+records in place. The Android app has no trial of its own; it uses the trial of
+the desktop daemon it connects to. `handup license status` shows the days left.
+The apps show an inline banner above the inbox in the last 3 trial days and
+while a license is required; it never covers the decision buttons.
 
 ## When a license is required
 
@@ -4892,6 +5381,11 @@ the other computers' requests stay usable. **History** shows one computer at a
 time, picked above the search box.
 
 ## Approval feedback
+
+On a [file question](docs/public/cli.md#file-questions), tap a thumbnail or label to
+choose it, then **Submit**. **Expand** lets you browse individual files
+without choosing. Play clips inline; starting another pauses the first.
+Comparisons can stack on narrow screens.
 
 For ordinary Approve/Deny requests, **Deny** is on the left and **Approve** is
 on the right in the bottom action row, above the phone's safe area. Questions
@@ -5198,8 +5692,11 @@ use (a stacked bar and legend: request history, files and previews, audit log,
 free database space, database log and other), pending/resolved/file counts and
 the retention in force. With a **Can decide** pairing the phone has the same
 controls as the [desktop app](docs/public/desktop.md#storage): **Keep request history**,
-**Keep files and previews** and **Clean up _computer_ now**. The confirmation
-says where data is deleted, for example `Delete on Laptop and this phone: 120
+**Keep files and previews** and **Clean up _computer_ now**. Enter an exact
+**Agent** name or **Session** ID, or choose a **Request kind** (Approval,
+Question or Notice) before **Review cleanup**. The estimate counts only matching
+resolved requests and files used exclusively by them. The confirmation says
+where data is deleted, for example `Delete on Laptop and this phone: 120
 requests …`: a cleanup on the computer also clears this phone's offline copy of
 that computer. A **View only** pairing shows usage and how to clean up on the
 computer (Settings › Storage in its desktop app, or
@@ -5305,13 +5802,23 @@ fine-pointer browser with `decide` scope, or use its
 [`keys:` config](docs/public/cli.md#keyboard-shortcut-configuration). Changes made in
 Settings apply live across connected clients; gestures are unchanged.
 **Settings → Appearance** sets the theme (System follows the phone's light/dark
-setting live, or Light, or Dark), color palette, density, and layout. The mobile
+setting live, or Light, or Dark), color palette, density, layout, and zoom. The mobile
 header has no separate theme shortcut. **Density** opens its own page with a live preview of each
 choice; Back returns to Settings. **Compact** (the default) puts expiry, agent,
 and location in small tabs on top of the preview; tap a tab to show that
 detail. **Comfortable** shows them in a roomy header; **Ultra-compact** also
 trims list rows and headers. In every density the risk badge sits in the
 request header, next to the title.
+
+Tap the agent chip on the preview card's **Source** tab (or the agent line in
+the **Comfortable** header) for the agent's model, reasoning effort, session
+name and ID (with a copy button), and the session's request counts: total,
+still pending, first and latest time. Fields the agent did not send are left
+out. See [session details](docs/public/desktop.md#session-details).
+
+**Zoom** has **−**, **+** and **Reset** buttons (10% steps, 70%–200%) and scales
+text, previews and images together. With a hardware keyboard, `Ctrl+=`, `Ctrl+-`
+and `Ctrl+0` do the same. Zoom saves on this device only.
 
 **Settings → Appearance → Layout** opens a page with a preview of each choice:
 **Split** (default) shows the list, then the request you open; **Stacked** keeps
@@ -5337,6 +5844,13 @@ only from the list.
 Command and text previews have a **Copy** button. Fenced code blocks in
 Markdown previews, summaries and questions have a **Copy code** button in their
 top-right corner (shown on hover or focus with a mouse, always on touch).
+Every preview, and each file of a bundle, also has a **Copy…** menu beside
+**Open** and **Download**: the file name, its contents (text files), the
+rendered text of Markdown and HTML, and the request ID. A preview the agent sent
+from a file adds its absolute path, the path relative to the request's repo or
+folder (else `~/`) and a `file://` URL; these are paths on the computer, not on
+the phone. A request with one preview shows no tab, only its header row; with
+several previews the tabs stay.
 
 **Settings → Test** has one row per paired computer, each with **Send test
 request** and **Send test question**. Choose the row for the computer whose
@@ -5451,10 +5965,12 @@ previews (no stored file) show the same **Open** and **Download** row and hand a
 temporary copy, named after the preview (`preview.md`, `<title>.html`, …), to
 another app or the save picker. Command previews have no **Open**.
 
-Image previews keep **Fit**, **−**, the percentage and **+** visible over the
-bottom-right of the image in narrow panes; no hover is needed. **Fit** fits the
-image to the pane, **−** / **+** zoom out or in, and tapping the percentage
-returns to the selected scale (100% initially). **Open** and **Download** stay
+Image previews start with their size controls hidden, since you can pinch to
+zoom: tap the small magnifier button over the bottom-right of the image to show
+**Fit**, **−**, the percentage, **+** and **×**. **Fit** fits the image to the
+pane, **−** / **+** zoom out or in, tapping the percentage returns to the
+selected scale (100% initially), and **×** hides the controls again. The phone
+remembers whether you last showed or hid them. **Open** and **Download** stay
 in the file row above the image, with no duplicate action row for an image
 inside a file bundle. Wider panes put the size controls in that same file row.
 
@@ -6378,7 +6894,7 @@ use.
 
 | Scope | Can |
 | --- | --- |
-| `view` | List and show requests, browse decision history and each request's audit trail, see storage usage, cleanup estimates and progress (`GET /v1/storage*`), see the [license](docs/public/license.md) state (`GET /v1/license`), fetch blobs and previews, see YOLO mode and the shared [Auto-handled read watermark](docs/public/cli.md#auto-handled-read-state) (`GET /v1/auto-read`), see [flooding sources and mutes](docs/public/rules.md#floods-and-mutes) (`GET /v1/floods`, `GET /v1/mutes`), and receive live events (including `auto_read.changed`). The web UI is read-only. The global audit log (`/v1/log`) stays local |
+| `view` | List and show requests, browse decision history and each request's audit trail, see storage usage, cleanup estimates and progress (`GET /v1/storage*`), see the [license](docs/public/license.md) state (`GET /v1/license`), fetch blobs and previews, see YOLO mode and the shared [Auto-handled read watermark](docs/public/cli.md#auto-handled-read-state) (`GET /v1/auto-read`), see [flooding sources and mutes](docs/public/rules.md#floods-and-mutes) (`GET /v1/floods`, `GET /v1/mutes`), read a session's request counts (`GET /v1/sessions/summary`), and receive live events (including `auto_read.changed`). The web UI is read-only. The global audit log (`/v1/log`) stays local |
 | `decide` | Everything `view` can, plus approve, deny, answer, cancel, [permanently delete requests](docs/public/cli.md#delete-requests) (`POST /v1/requests/delete`), mark Auto-handled decisions read across devices (`PUT /v1/auto-read`), stop a command running in the desktop app (`POST /v1/requests/{id}/run/stop`), send server-built test requests/questions (`POST /v1/requests/test`), change [YOLO mode](docs/public/rules.md#yolo-mode), clear a flooding source and add or remove mutes (`POST /v1/floods/dismiss`, `POST`/`DELETE /v1/mutes`, `DELETE /v1/mutes/{id}`), replace [keyboard shortcut overrides](docs/public/cli.md#shortcut-api) (`PUT /v1/keys`), activate, import or remove the computer's license (`PUT`/`DELETE /v1/license`), and clean up storage or change history retention (`POST /v1/storage/cleanup`, its cancel, `PUT /v1/storage/retention`; the daemon log names the device) |
 | `submit` | Create requests and upload blobs; show, wait for, and cancel only requests created by that token. Never decide, delete requests, list, send synthetic tests, change shortcuts, read/change YOLO mode, read/change Auto-handled read state, or read/change floods and mutes. See [integration tokens](docs/public/integrations/tokens.md) |
 
@@ -6511,12 +7027,17 @@ In the feedback/reply box, `Ctrl+Enter` (`⌘+Enter` on macOS) sends **Approve**
 with feedback, or **OK** with a notice reply; plain Enter inserts a newline.
 See [desktop keys](docs/public/desktop.md#keys) for the full shortcut table.
 **Settings → Appearance → Layout**, beside **Density**, opens a page with previews: **Split**
-(default) puts the list beside the request in windows at least 56rem (896px)
+(default) puts the list beside the request in windows at least 56rem (896px at 100% zoom)
 wide, or shows list then request on phones and narrower windows; **Stacked** puts the list above the request on any screen; **Focus**
 shows one request at a time; **Rail** uses an icon column with risk dots on
 desktop or a horizontal chip strip on phones. Focus and Rail offer **‹ ›**,
 **N of M**, and **Queue** to open the full list sheet; desktop Focus also shows
 **Next: title**. Density applies inside every layout.
+
+**Settings → Appearance → Zoom** (**−**, **+**, **Reset**) or `Ctrl+=` / `Ctrl+-` /
+`Ctrl+0` (`⌘` on macOS) scales text, previews and images in 10% steps from 70% to
+200%. Zooming in raises the Split width needed, so a narrow window at large zoom
+shows one pane. Zoom saves per browser, like layout, and is never sent to the daemon.
 
 Drag the Split or Stacked divider with a mouse or touch to resize, including
 on phones. Arrow keys adjust a focused divider; double-click, double-tap, or
@@ -7015,7 +7536,9 @@ Older versions kept rules in a separate `rules.yaml` beside the config. On start
 
 Rules are evaluated top to bottom; the **first matching rule wins**, including `ask`. All fields in a matcher must match. Supported fields are `agent`, `kind`, `command` (Rust regex), `cwd` and `repo` (globs, with `~` expanded using the daemon's HOME), `tool`, `risk`, and `session`. Missing source fields do not match. `command` comes from command previews (shell or joined argv, outer whitespace trimmed); `tool` comes from the request's optional `tool` field, or `input.tool`/`input.tool_name`. Actions are `approve`, `deny`, `ask`, and `dismiss`. Optional `risk` overrides request risk; optional `feedback` is valid only for deny. `ask` leaves the request pending and only adjusts risk.
 
-An `approve` or `deny` rule never answers a request that only a person can answer unless its matcher names the request's `kind`: questions (`kind: question`), forms (`input.fields`), free-text answers (`input.allow_free_text`), a feedback policy (`input.feedback: required_on_deny`), and requests with several (or no) approve options. Such requests skip the rule and continue to the next one, so a broad rule such as `match: {agent: omp}` (or a project or session scoped allow) still asks you a question the agent sent. To auto-answer some of them on purpose, name the kind and narrow it further, for example by risk or by a `tool` tag the sender sets: `match: {agent: my-bot, kind: question, risk: low}` picks the first approve option of that bot's low-risk questions, while its medium and high-risk ones still reach you. An `ask` rule still matches them, so it can raise their risk.
+An `approve` or `deny` rule never answers a request that only a person can answer unless its matcher names the request's `kind`: questions (`kind: question`), forms (`input.fields`), free-text answers (`input.allow_free_text`), a feedback policy (`input.feedback: required_on_deny`), and requests with several (or no) approve options. Such requests skip the rule and continue to the next one, so a broad rule such as `match: {agent: omp}` (or a project or session scoped allow) still asks you a question the agent sent. To auto-answer some of them on purpose, name the kind and narrow it further, for example by risk or by a `tool` tag the sender sets: `match: {agent: my-bot, kind: question, risk: low}` can pick the first approve option of that bot's low-risk questions when the option alone answers the question. An `ask` rule still matches them, so it can raise their risk.
+
+If the matching rule has no corresponding option, lacks required deny feedback, or tries to approve a question that requires answers, the request stays pending. The daemon emits `request.created` and applies the usual notification settings.
 
 Info notices (`kind: info`) are matched only by `dismiss` rules, and `dismiss` rules match only info notices: an `approve`, `deny` or `ask` rule never touches a notice, and a `dismiss` rule never touches anything else. A `dismiss` rule whose matcher sets `kind` to anything but `info` is a config error. A matching notice is recorded as `status: dismissed` (option `dismiss`) with `decided_by: rule` and `rule_id`, and sends no notification. Use it to silence a sender of unwanted notices:
 
@@ -7099,6 +7622,11 @@ A mute needs `--agent`, `--session`, or both; every field it names must match, s
 All four settings apply live. The API is `GET /v1/floods` (`[{agent, session, session_title, count, pending, since, muted}]`, `since` in Unix ms), `POST /v1/floods/dismiss` with `{"agent": "…", "session": "…"}`, `GET /v1/mutes`, `POST /v1/mutes` with `{"agent", "session", "for", "dismiss_notices"}` (returns `{id, agent, session, until, dismiss_notices}`), `DELETE /v1/mutes/{id}` and `DELETE /v1/mutes` for all. A `floods.changed` event (`{type, floods}`) is sent when a source starts or stops flooding or its muted state changes, and `mutes.changed` (`{type, mutes}`) on every mute change, including when a timer ends. Paired `view` devices can read both lists; changing them needs `decide` scope.
 
 ## Scoped allow
+
+If handup approves a request but cannot save the rule, the approval still
+counts for that request. Do not repeat the action. Look for **Request approved,
+but rule not saved** in the inbox and check your rules and config before trying
+to save another rule.
 
 ```sh
 handup approve ID --scope session
@@ -7202,7 +7730,8 @@ always cycle preview tabs. The built-in keys work in Inbox and read-only
 History, without taking brackets typed in fields; the buttons work on touch
 screens too. See [desktop keys](docs/public/desktop.md#keys).
 
-Every file preview has **Open** and **Download**. In a browser, **Open** shows
+Every file preview has **Open**, **Download** and **Copy** (see
+[desktop previews](docs/public/desktop.md#keys)). In a browser, **Open** shows
 images, audio, video, PDF and plain text in a new tab; HTML and other types the
 daemon serves as an attachment are downloaded instead, so agent HTML never runs
 as the inbox page (it still renders in the sandboxed preview frame). Inline text,
@@ -7455,7 +7984,7 @@ paired. See [Managing devices](docs/public/remote.md#managing-devices).
 
 | You see | Fix |
 | --- | --- |
-| `handup web UI files are missing` (HTTP 503) | Reinstall handup v0.1.2 or later, or set `remote.web_dir` to your installed web inbox files |
+| `handup web UI files are missing` (HTTP 503) | Reinstall handup v0.1.2 or later, or set `remote.web_dir` to your installed web inbox files. `handup doctor` shows the same warning in its `web-ui` row, or the folder it found |
 | `host not allowed` | Open the address from the pairing link, or set `remote.public_url` for your own host name |
 | **Device not paired** | Run `handup pair` again: each link works once, for 2 minutes |
 | The page does not load | Run `handup doctor` on the computer: the `remote` row warns if Tailscale is missing/disconnected or nothing answers on the tailnet port. Check Tailscale on both devices (`tailscale status`); in direct mode, check the firewall allows ports 7466 and 7467 (automatic direct mode: its `direct` row shows what is stuck; on the home Wi-Fi it needs router NAT loopback, so try mobile data); in tunnel mode, check the tunnel is running and forwards to `127.0.0.1:7466` |

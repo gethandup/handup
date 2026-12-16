@@ -86,9 +86,18 @@ support@gethandup.dev and we will send you the license file.
 ## Trial
 
 The trial starts when the daemon first runs and is recorded in the data and state
-directories; reinstalling does not restart it. `handup license status` shows the
-days left. The apps show an inline banner above the inbox in the last 3 trial
-days and while a license is required; it never covers the decision buttons.
+directories and, in release builds, in a few small files elsewhere in your user
+profile and in your system's credential store (Secret Service on Linux, Keychain
+on macOS, Credential Manager on Windows). Reinstalling does not restart it, and
+neither does deleting the data and state folders or pointing handup at other
+ones: the earliest recorded start wins and any missing record is restored. If a
+location is missing, read-only, locked or unreachable, handup uses the others and
+never shows a prompt. The trial records hold only the start time and never leave
+your computer. `handup uninstall` and `handup license deactivate` leave the trial
+records in place. The Android app has no trial of its own; it uses the trial of
+the desktop daemon it connects to. `handup license status` shows the days left.
+The apps show an inline banner above the inbox in the last 3 trial days and
+while a license is required; it never covers the decision buttons.
 
 ## When a license is required
 

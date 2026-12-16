@@ -331,6 +331,25 @@
         }
       }
     },
+    "/v1/diagnostics": {
+      "get": {
+        "tags": [],
+        "description": "Local only (paired devices get 404). Diagnostics a bug report may attach when the user ticks Include diagnostics on the support page: version, platform, `handup doctor --json`, the effective config and the daemon log tail, with tokens, license keys, emails, hostnames and home paths redacted. Never request contents, previews or decisions; nothing is sent from here.",
+        "operationId": "diagnostics",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/events": {
       "get": {
         "tags": [],
@@ -1382,6 +1401,42 @@
         }
       }
     },
+    "/v1/sessions/summary": {
+      "get": {
+        "tags": [],
+        "operationId": "session_summary",
+        "parameters": [
+          {
+            "name": "session",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/storage": {
       "get": {
         "tags": [
@@ -1526,6 +1581,33 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/CleanupTarget"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "Exact source agent",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "session",
+            "in": "query",
+            "description": "Exact source session",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Request category: approval, question or info (notice)",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CleanupKind"
             }
           },
           {
@@ -1973,6 +2055,15 @@
           }
         }
       },
+      "CleanupKind": {
+        "type": "string",
+        "description": "Request category for cleanup. Approvals include command, edit, review and custom requests.",
+        "enum": [
+          "approval",
+          "question",
+          "info"
+        ]
+      },
       "CleanupScope": {
         "type": "object",
         "description": "Which resolved requests a cleanup covers (`POST /v1/storage/cleanup` body,\n`GET /v1/storage/estimate` query). Both limits apply together.",
@@ -1982,6 +2073,30 @@
         "properties": {
           "target": {
             "$ref": "#/components/schemas/CleanupTarget"
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact source agent."
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact source session."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CleanupKind"
+              }
+            ]
           },
           "older_than_days": {
             "type": "integer",
@@ -2333,6 +2448,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "Diagnostics": {
+        "type": "object",
+        "description": "`GET /v1/diagnostics`: what a bug report may attach.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Plain text, redacted, at most 48 KiB: version and platform,\n`handup doctor --json`, the effective config and the daemon log tail."
+          }
+        }
       },
       "Email": {
         "type": "object",
@@ -3148,6 +3276,13 @@
               "null"
             ]
           },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absolute path the file or directory was read from on the sending\nmachine. Set by the CLI and MCP when they snapshot a local path; the\nUI offers it (and a repo-relative form) in its Copy menu."
+          },
           "size": {
             "type": [
               "integer",
@@ -3306,6 +3441,10 @@
             "type": "boolean",
             "description": "Allow selecting several options."
           },
+          "compare": {
+            "type": "boolean",
+            "description": "Display file-backed alternatives side by side and choose one."
+          },
           "recommended": {
             "type": [
               "integer",
@@ -3351,6 +3490,14 @@
               "null"
             ],
             "description": "Markdown shown while the option is focused (code blocks allowed)."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Zero-based request preview indices displayed together as one choice."
           }
         },
         "additionalProperties": false
@@ -3711,6 +3858,38 @@
           "submit"
         ]
       },
+      "SessionSummary": {
+        "type": "object",
+        "description": "Stored requests of one agent session: how many, how many still pending,\nand when the first and latest were created (Unix ms; null without rows).",
+        "required": [
+          "requests",
+          "pending"
+        ],
+        "properties": {
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pending": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "Source": {
         "type": "object",
         "properties": {
@@ -3770,6 +3949,22 @@
               "string",
               "null"
             ],
+            "default": null
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Model the agent runs on (e.g. `anthropic/claude-opus-5-5`), when its\nharness reports one. Display-only, like `session_title`.",
+            "default": null
+          },
+          "effort": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Reasoning effort or thinking level (e.g. `medium`), when reported.",
             "default": null
           }
         },

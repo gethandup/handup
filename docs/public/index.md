@@ -1,6 +1,6 @@
 ---
 title: Install handup and connect your AI agents
-description: Install handup, connect Claude Code, Codex, Cursor or omp, and send your first approval request. Review it from your terminal, desktop or paired phone.
+description: Install handup, connect Claude Code, Codex, Cursor, Hermes or omp, and send your first approval request. Review it from your terminal, desktop or paired phone.
 hero:
   title: handup docs
   tagline: Install handup, connect your agents, and approve, deny or answer their requests from your terminal, desktop or phone.
@@ -52,7 +52,7 @@ Git, Rust or the source.
 
 `handup setup` starts handup in the background (on Windows, see
 [downloads](downloads.md#windows) instead), connects every agent it finds
-(Claude Code, Codex, Cursor, omp) and installs the handup
+(Claude Code, Codex, Cursor, Hermes, omp) and installs the handup
 [agent skill](agents/skill.md). It is safe to run again, and `--dry-run` shows
 what it would change. Restart your agents, then try it:
 
@@ -71,19 +71,21 @@ left. See [License and trial](license.md).
 
 ```sh
 handup service install   # start handup in the background (not on Windows: run handup serve)
-handup integrate all     # connect every detected agent (--list shows what it found)
+handup integrate all     # Claude Code, Codex, Cursor, Hermes, omp
 handup skill install     # teach agents when and how to ask
 ```
 
 `integrate all` creates missing agent configs (with backups). Claude Code and
-Codex get hooks plus MCP; Cursor and omp get MCP only. An existing omp
+Codex get hooks plus MCP; Cursor, Hermes and omp get MCP only. An existing omp
 tool-gating extension is upgraded, but a new one is opt-in with
 `handup integrate omp`. Only one agent?
 
 - [`handup integrate claude`](agents/claude-code.md)
 - [`handup integrate codex`](agents/codex.md)
+- [`handup integrate hermes`](agents/hermes.md)
 - [`handup integrate omp`](agents/omp.md)
 - [`handup integrate mcp --client cursor`](agents/cursor.md)
+- [`handup integrate opencode`](agents/mcp.md#opencode) (OpenCode 2, separate opt-in, not part of `all`)
 
 Prefer a plugin? With the handup app installed, Claude Code
 (`/plugin marketplace add gethandup/handup`, then `/plugin install handup@handup`),
@@ -95,7 +97,7 @@ prompts; `handup setup` or `handup integrate` still does.
 
 Agents that don't load skills can use `handup prompt`, which prints
 instructions to paste into `AGENTS.md` or `CLAUDE.md`
-(`--agent claude|codex|cursor|omp` tailors them). Run `handup doctor` if
+(`--agent claude|codex|cursor|omp|hermes` tailors them). Run `handup doctor` if
 something doesn't work, and `handup help COMMAND` for every flag.
 
 ## How requests work
@@ -112,8 +114,7 @@ ask the desktop to stop a running one; see [Desktop](desktop.md).
 
 ## Where to go next
 
-- [Agents](agents/mcp.md): Claude Code, Codex, cursor, omp, MCP and shell/CI
-  setup, with the approval contract agents must follow.
+- [Supported agents](agents/supported.md): compare native permission routing, MCP setup and compatibility coverage.
 - [Any agent or custom harness](agents/custom.md): steps to add handup to your
   own agent loop, SDK app or framework over MCP, CLI or HTTP.
 - [Email drafts](agents/email.md): ask before sending, let the human edit the
@@ -159,6 +160,18 @@ want a reply, your email.
 - Terminal: `handup report` (add `--feature` or `--question`). Over SSH, with
   `--print` or when output is not a terminal, it prints the URL instead of
   opening a browser.
+- Diagnostics: `handup report --diagnostics` prints redacted diagnostics to
+  the terminal (version, platform, `handup doctor --json`, effective config,
+  daemon log tail; never request contents) and opens the page with them in
+  the URL fragment, which your browser never sends. The page previews them and
+  sends them only if **Include diagnostics** is ticked. **Report a bug** in the
+  desktop app attaches the same text, unticked. Phones and remote browsers
+  cannot read it and report without it.
 - To paste exact build details into a report, open Settings → **About** and
   press **Copy**: it copies the app version, commit, build date, platform,
   daemon version and license state as plain text.
+
+If handup crashes, it asks in the inbox at the next start whether to send the
+redacted crash report; nothing is sent without your answer or
+`crash_reports.auto_send`. See
+[crash reports and diagnostics](cli.md#crash-reports-and-diagnostics).

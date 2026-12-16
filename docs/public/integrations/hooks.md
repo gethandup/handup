@@ -68,6 +68,12 @@ feedback can still contain sensitive information; choose trusted receivers.
 `url` uses the configured remote web origin when available, otherwise the native
 `deep_link`. Custom templates render with strict undefined-variable handling.
 
+`request.decided`, `request.expired` and `request.cancelled` carry `data.waited`:
+`true` means a `/wait` long poll was active or ended within the 3-second grace
+period between polls. This includes CLI and MCP waits, the omp extension and
+the OpenCode plugin. A relay can use this hint to reduce duplicates, but it
+does not prove the agent received the outcome.
+
 Desktop Run decisions include `data.decision.run_result` even when
 `include_content` is false: output tails are part of the decision, not preview
 content. They are redacted, but may still contain sensitive command output;

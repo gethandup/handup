@@ -116,6 +116,11 @@ time, picked above the search box.
 
 ## Approval feedback
 
+On a [file question](cli.md#file-questions), tap a thumbnail or label to
+choose it, then **Submit**. **Expand** lets you browse individual files
+without choosing. Play clips inline; starting another pauses the first.
+Comparisons can stack on narrow screens.
+
 For ordinary Approve/Deny requests, **Deny** is on the left and **Approve** is
 on the right in the bottom action row, above the phone's safe area. Questions
 follow the same rule (**Decline** left, **Submit** right), as do custom
@@ -421,8 +426,11 @@ use (a stacked bar and legend: request history, files and previews, audit log,
 free database space, database log and other), pending/resolved/file counts and
 the retention in force. With a **Can decide** pairing the phone has the same
 controls as the [desktop app](desktop.md#storage): **Keep request history**,
-**Keep files and previews** and **Clean up _computer_ now**. The confirmation
-says where data is deleted, for example `Delete on Laptop and this phone: 120
+**Keep files and previews** and **Clean up _computer_ now**. Enter an exact
+**Agent** name or **Session** ID, or choose a **Request kind** (Approval,
+Question or Notice) before **Review cleanup**. The estimate counts only matching
+resolved requests and files used exclusively by them. The confirmation says
+where data is deleted, for example `Delete on Laptop and this phone: 120
 requests …`: a cleanup on the computer also clears this phone's offline copy of
 that computer. A **View only** pairing shows usage and how to clean up on the
 computer (Settings › Storage in its desktop app, or
@@ -528,13 +536,23 @@ fine-pointer browser with `decide` scope, or use its
 [`keys:` config](cli.md#keyboard-shortcut-configuration). Changes made in
 Settings apply live across connected clients; gestures are unchanged.
 **Settings → Appearance** sets the theme (System follows the phone's light/dark
-setting live, or Light, or Dark), color palette, density, and layout. The mobile
+setting live, or Light, or Dark), color palette, density, layout, and zoom. The mobile
 header has no separate theme shortcut. **Density** opens its own page with a live preview of each
 choice; Back returns to Settings. **Compact** (the default) puts expiry, agent,
 and location in small tabs on top of the preview; tap a tab to show that
 detail. **Comfortable** shows them in a roomy header; **Ultra-compact** also
 trims list rows and headers. In every density the risk badge sits in the
 request header, next to the title.
+
+Tap the agent chip on the preview card's **Source** tab (or the agent line in
+the **Comfortable** header) for the agent's model, reasoning effort, session
+name and ID (with a copy button), and the session's request counts: total,
+still pending, first and latest time. Fields the agent did not send are left
+out. See [session details](desktop.md#session-details).
+
+**Zoom** has **−**, **+** and **Reset** buttons (10% steps, 70%–200%) and scales
+text, previews and images together. With a hardware keyboard, `Ctrl+=`, `Ctrl+-`
+and `Ctrl+0` do the same. Zoom saves on this device only.
 
 **Settings → Appearance → Layout** opens a page with a preview of each choice:
 **Split** (default) shows the list, then the request you open; **Stacked** keeps
@@ -560,6 +578,13 @@ only from the list.
 Command and text previews have a **Copy** button. Fenced code blocks in
 Markdown previews, summaries and questions have a **Copy code** button in their
 top-right corner (shown on hover or focus with a mouse, always on touch).
+Every preview, and each file of a bundle, also has a **Copy…** menu beside
+**Open** and **Download**: the file name, its contents (text files), the
+rendered text of Markdown and HTML, and the request ID. A preview the agent sent
+from a file adds its absolute path, the path relative to the request's repo or
+folder (else `~/`) and a `file://` URL; these are paths on the computer, not on
+the phone. A request with one preview shows no tab, only its header row; with
+several previews the tabs stay.
 
 **Settings → Test** has one row per paired computer, each with **Send test
 request** and **Send test question**. Choose the row for the computer whose
@@ -674,10 +699,12 @@ previews (no stored file) show the same **Open** and **Download** row and hand a
 temporary copy, named after the preview (`preview.md`, `<title>.html`, …), to
 another app or the save picker. Command previews have no **Open**.
 
-Image previews keep **Fit**, **−**, the percentage and **+** visible over the
-bottom-right of the image in narrow panes; no hover is needed. **Fit** fits the
-image to the pane, **−** / **+** zoom out or in, and tapping the percentage
-returns to the selected scale (100% initially). **Open** and **Download** stay
+Image previews start with their size controls hidden, since you can pinch to
+zoom: tap the small magnifier button over the bottom-right of the image to show
+**Fit**, **−**, the percentage, **+** and **×**. **Fit** fits the image to the
+pane, **−** / **+** zoom out or in, tapping the percentage returns to the
+selected scale (100% initially), and **×** hides the controls again. The phone
+remembers whether you last showed or hid them. **Open** and **Download** stay
 in the file row above the image, with no duplicate action row for an image
 inside a file bundle. Wider panes put the size controls in that same file row.
 

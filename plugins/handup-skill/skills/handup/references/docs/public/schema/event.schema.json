@@ -60,6 +60,13 @@
               "type": "null"
             }
           ]
+        },
+        "waited": {
+          "description": "Terminal events only (decided, expired, cancelled): true when an agent was\nblocked on `GET /v1/requests/{id}/wait` (`handup wait`, `ask --wait`, MCP\nwaits, the omp extension) as the request resolved, so it already received\nthe outcome directly.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -186,6 +193,20 @@
             "null"
           ],
           "default": null
+        },
+        "model": {
+          "description": "Model the agent runs on (e.g. `anthropic/claude-opus-5-5`), when its\nharness reports one. Display-only, like `session_title`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effort": {
+          "description": "Reasoning effort or thinking level (e.g. `medium`), when reported.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false
@@ -260,6 +281,13 @@
           ]
         },
         "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Absolute path the file or directory was read from on the sending\nmachine. Set by the CLI and MCP when they snapshot a local path; the\nUI offers it (and a repo-relative form) in its Copy menu.",
           "type": [
             "string",
             "null"

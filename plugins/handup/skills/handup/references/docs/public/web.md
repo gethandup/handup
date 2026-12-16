@@ -64,7 +64,8 @@ always cycle preview tabs. The built-in keys work in Inbox and read-only
 History, without taking brackets typed in fields; the buttons work on touch
 screens too. See [desktop keys](desktop.md#keys).
 
-Every file preview has **Open** and **Download**. In a browser, **Open** shows
+Every file preview has **Open**, **Download** and **Copy** (see
+[desktop previews](desktop.md#keys)). In a browser, **Open** shows
 images, audio, video, PDF and plain text in a new tab; HTML and other types the
 daemon serves as an attachment are downloaded instead, so agent HTML never runs
 as the inbox page (it still renders in the sandboxed preview frame). Inline text,
@@ -317,7 +318,7 @@ paired. See [Managing devices](remote.md#managing-devices).
 
 | You see | Fix |
 | --- | --- |
-| `handup web UI files are missing` (HTTP 503) | Reinstall handup v0.1.2 or later, or set `remote.web_dir` to your installed web inbox files |
+| `handup web UI files are missing` (HTTP 503) | Reinstall handup v0.1.2 or later, or set `remote.web_dir` to your installed web inbox files. `handup doctor` shows the same warning in its `web-ui` row, or the folder it found |
 | `host not allowed` | Open the address from the pairing link, or set `remote.public_url` for your own host name |
 | **Device not paired** | Run `handup pair` again: each link works once, for 2 minutes |
 | The page does not load | Run `handup doctor` on the computer: the `remote` row warns if Tailscale is missing/disconnected or nothing answers on the tailnet port. Check Tailscale on both devices (`tailscale status`); in direct mode, check the firewall allows ports 7466 and 7467 (automatic direct mode: its `direct` row shows what is stuck; on the home Wi-Fi it needs router NAT loopback, so try mobile data); in tunnel mode, check the tunnel is running and forwards to `127.0.0.1:7466` |

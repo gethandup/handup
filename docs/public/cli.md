@@ -64,7 +64,7 @@ handup flood                 # sources sending a flood of requests, with mute/cl
 handup flood clear --agent A --session S  # dismiss its notices, deny its other pending requests
 handup mute --agent A --for 1h  # silence a source's notifications (--session, --dismiss-notices); bare: list
 handup unmute <id>           # or --all
-handup report                # support page in the browser; --feature, --question, --print
+handup report                # support page in the browser; --feature, --question, --print, --diagnostics
 handup version --plain       # alias: handup v
 handup update               # newer release? script installs replace themselves; others print the command (exit 7)
 handup update --check --json # report only, never install
@@ -77,9 +77,9 @@ handup config unset output_format  # back to the default
 handup config toggle no_color
 handup config validate      # check the active config, or a given path
 handup setup                 # first run: service, every detected agent, agent skill; --dry-run
-handup integrate all         # every detected agent: Claude Code, Codex, Cursor, omp
+handup integrate all         # every detected agent: Claude Code, Codex, Cursor, Hermes, omp
 handup integrate --list      # detected agent homes and installed handup entries
-handup prompt               # generic instructions; --agent claude|codex|cursor|omp tailors them
+handup prompt               # generic instructions; --agent claude|codex|cursor|omp|hermes tailors them
 handup skill install         # bundled agent skill; --agent claude|codex, --project, --dir, --dry-run
 handup skill uninstall       # removes only a handup-installed skill
 handup completion zsh        # bash, zsh, fish, powershell, elvish
@@ -122,7 +122,7 @@ line per step:
    service is left as is, and the step is skipped when a daemon already runs
    outside the service. `handup service install` itself keeps a changed
    service file as `.bak`; on Windows `handup service` exits with an error.
-2. `handup integrate all`: connects every detected agent, as described below.
+2. `handup integrate all`: connects Claude Code, Codex, Cursor, Hermes and omp when detected.
 3. `handup skill install`: installs the generic skill and, when Claude Code or
    Codex is detected, their agent-specific copies. An existing skill directory
    that handup did not install is left alone and reported as skipped.
@@ -236,18 +236,29 @@ agent-home detection as `--list`:
 - Claude Code: `~/.claude/` or `~/.claude.json`.
 - Codex: `$CODEX_HOME/`, default `~/.codex/`.
 - Cursor: `~/.cursor/`.
+- [Hermes Agent](agents/hermes.md): `~/.hermes/` (`config.yaml`, MCP only).
 - omp: `$PI_CODING_AGENT_DIR/`, default `~/.omp/agent/`.
 
 Missing config files in detected homes are created by the normal installer.
-It installs hooks plus MCP for Claude Code and Codex, and MCP only for Cursor
+It installs hooks plus MCP for Claude Code and Codex, and MCP only for Cursor, Hermes
 and omp. For omp, an existing `extensions/handup.ts` is upgraded safely; no
 tool-gating extension is added by default. A customized or unknown
 `extensions/handup.ts` fails validation, so no agent is written until you move
 it aside. Add gating explicitly with
 `handup integrate omp` (see [omp](agents/omp.md) for the approval policy).
-`--no-mcp` keeps hooks/existing extensions only and skips Cursor and MCP-only
-omp. Individual targets remain `claude`, `codex`, `omp` and
-`mcp --client claude-code|codex|cursor|omp`.
+`--no-mcp` keeps hooks/existing extensions only and skips Cursor, Hermes and MCP-only
+omp. Individual targets are `claude`, `codex`, `hermes`, `omp`, `opencode` and
+`mcp --client claude-code|codex|cursor|omp|opencode|hermes`.
+
+`handup integrate hermes` is shorthand for `handup integrate mcp --client hermes`.
+Its preview shows the config path only. See [Hermes Agent](agents/hermes.md)
+for supported YAML layouts and the required per-call MCP `session`.
+
+`--list` also reports [OpenCode](agents/mcp.md#opencode), but `all` never
+changes it, even on uninstall. Use `handup integrate opencode` for MCP plus
+the OpenCode 2 wake plugin, or `--no-mcp` for the plugin alone. These commands
+show paths rather than file contents and refuse a customized or symlinked plugin.
+They don't gate native tools.
 
 All selected agents are validated before any file is written. Invalid config
 aborts all writes, but validation continues to report every failed agent.
@@ -261,12 +272,14 @@ permissions are preserved, JSON key order is retained, and files changed since
 planning are refused with "changed during install" instead of overwritten.
 The final summary reports each agent as installed, already up to date, removed,
 skipped or failed; dry-run outcomes are marked as previews.
-`--uninstall` selects every agent with an installed handup entry. Exit 0 means
+`all --uninstall` selects the agents above with installed handup entries. Exit 0 means
 success, including no detected agents or nothing installed; exit 4 means an
 agent failed. `--client` and `--list` are rejected with `all` (exit 4). Bare
 `handup integrate` requires a target and suggests `all` or `--list`.
 
 ## Exit codes and output
+
+During a daemon restart, `handup wait ID` retries the connection for up to a minute and resumes waiting on the same request. The same applies to `ask --wait` once the daemon has created the request. If the daemon stays unreachable, the waiter exits with code 4.
 
 | Exit | Meaning |
 | --- | --- |
@@ -298,12 +311,12 @@ label, so it may contain colons (`--option "a:Option A: fast"`). A label that
 itself ends in `:approve` or `:deny` needs an explicit outcome
 (`--option "run:Run:deny:approve"` is the label `Run:deny`).
 
-`handup notify --title T [--summary S] [--preview TYPE:PATH]... [--session ID]
-[--session-title NAME] [--timeout D] [--dedupe-key K] [--agent A] [--cwd DIR]
+`handup notify --title T [--summary S] [--preview [TYPE:]PATH ...] [--session ID]
+[--session-title NAME] [--model ID] [--effort LEVEL] [--timeout D] [--dedupe-key K] [--agent A] [--cwd DIR]
 [--json]` is the CLI form of the MCP `notify` tool: it submits a `kind: info`
 notice (the same request as `ask --kind info`), prints it and exits 0 at once.
 Put the message text in `--summary` under the one-line `--title`; there is no
-body or message option. Previews use the same `TYPE:PATH` syntax as `ask`.
+body or message option. Previews use the same `[TYPE:]PATH` syntax as `ask`.
 
 `--kind info` submits a notice that needs no reply: it gets **OK** (`ok`,
 approve outcome) and **Dismiss** (`dismiss`, deny outcome) options,
@@ -315,6 +328,12 @@ Do not `--wait` on a notice; `handup notify` never waits, and agents with MCP ca
 reply is delivered once through `POST /v1/notice-replies` (MCP, the omp
 extension and Claude Code hooks claim it; see
 [notice replies](agents/mcp.md#notice-replies)).
+
+In [Hermes](agents/hermes.md), start `handup wait ID --hermes --json` in a
+background terminal with completion notifications for each pending decision
+or desired notice reply. It requires `HERMES_SESSION_ID` and a matching Hermes
+request. For notices it returns `{id, kind, notice_replies}`; dismissal can
+produce an empty list. This is never permission.
 
 Desktop **Run** decisions carry `run_result`. `handup wait ID --json` (and
 `ask --wait --json`) includes it at the top level beside `id` and `status`;
@@ -328,11 +347,58 @@ but `ask --wait`, `wait`, `status` and `show` exit **5** for a decision carrying
 `run_result.exit_code` and `error`, and **do not run the command again**.
 See [MCP's result contract](agents/mcp.md#desktop-run-results) for the fields.
 
+## File questions
+
+```sh
+handup ask --title 'Which cover?' --pick a.png b.png c.png --wait --json
+handup ask --pick-many take1.wav take2.wav take3.wav --wait --json
+handup ask --compare before.pdf after.pdf --wait --json
+```
+
+`--pick` and `--compare` ask for one file; compare puts alternatives side by
+side where space permits. `--pick-many` requires one or more. Supply 2–32
+distinct regular file paths (up to 512 bytes each; no stdin, directories
+or `TYPE:` prefixes).
+The title is optional. These shortcuts create a question without free text;
+don't combine them with `--request`, `--command`, `--run-timeout` or `--option`.
+Extra `--preview` files are context, not choices.
+
+On `status: answered`, `ask --wait --json` and `wait ID --json` return
+`selected` (e.g. `["b.png"]`) alongside `fields.answers.answer.selected`.
+These are the paths as supplied, not copies of the snapshots. A path may
+have changed since review. Decline returns `denied`, not a selection.
+
+To choose **sets of files**, reference the request's `previews` by zero-based
+index in each option's `files` array. JSON previews come first, then files
+appended on the command line in order. Each index must exist and occur at most
+once per option.
+
+```sh
+handup ask --request - --preview a.png a.wav b.png b.wav --wait --json <<'JSON'
+{
+  "title":"Choose a cover and intro","kind":"question",
+  "input":{"questions":[{"id":"set","question":"Which pair?","compare":true,
+    "options":[{"label":"A","files":[0,1]},{"label":"B","files":[2,3]}]}]},
+  "options":[{"id":"submit","label":"Submit","outcome":"approve"},
+             {"id":"deny","label":"Decline","outcome":"deny"}]
+}
+JSON
+```
+
+Read `fields.answers.set.selected` for the chosen **labels**, not paths.
+`compare: true` requires at least two options, all backed by previews, and
+cannot combine with `multi: true`. Use `multi` instead to select several sets.
+See [keyboard controls](desktop.md#file-choices) and [MCP](agents/mcp.md#file-questions).
+
 ## Previews and limits
 
 Preview types: `text`, `markdown`, `code`, `diff`, `files`, `command`, `json`,
-`html`, `image`, `video`, `audio`, `file`, `pdf`, and `email`. Repeat
-`--preview TYPE:PATH`, or use `TYPE:-` for stdin. `email:FILE` reads an email
+`html`, `image`, `video`, `audio`, `file`, `pdf`, and `email`. On `ask` and
+`notify`, `--preview a.png b.wav notes.md` detects each file's type from bytes
+and extension, as do file questions. Unknown text displays as text, other
+unknown files as generic files. Commands and email are never inferred.
+Repeat `--preview` or mix bare paths with `TYPE:PATH` to override detection.
+Use `TYPE:-` for stdin (`-` alone for text). `email:FILE` reads an email
 draft JSON object and also sets it as the editable `input` (see
 [email drafts](agents/email.md)). Files are uploaded as
 immutable, SHA-256-addressed blobs. Directories use `files` previews; an
@@ -344,6 +410,24 @@ snapshots Git's unified diff, named `git.diff`. MIME is sniffed from bytes and e
 A stdin preview has no file name, so it is stored as `stdin.<ext>` (`stdin.md`,
 `stdin.diff`, `stdin.json`, `stdin.html`, `stdin.txt` for text and code); that
 name and extension decide the app the human's **Open** hands it to.
+For a file or directory preview, handup records its absolute path with the
+preview; the human's **Copy** menu offers it (and the path relative to the
+request's repo or working folder) next to the file name, contents and request
+ID. Stdin and inline previews have no path.
+
+With `handup ask --request -`, put inline preview text in the `inline` field,
+for example `"previews": [{"type": "markdown", "inline": "# Review notes"}]`.
+Each `--preview [TYPE:]PATH` appends a file preview after the previews in the
+request JSON, in flag order. The request uses stdin, so each preview flag
+needs a path.
+
+The JSON owns the request content. `--request -` rejects `--title`,
+`--summary`, `--kind`, `--risk`, `--option`, `--git-diff`, `--command`,
+`--timeout`, `--on-timeout` and `--dedupe-key` before submitting anything,
+even when a value matches the default; set those fields in the JSON instead.
+It still accepts `--preview [TYPE:]PATH ...`, `--callback-url`, `--run-timeout`,
+the [source flags](#request-source) (`--agent`, `--session`,
+`--session-title`, `--model`, `--effort`, `--cwd`), `--wait` and `--json`.
 
 Inline JSON-request previews over `previews.inline_max` (64 KiB) move into
 blobs. Limits: 512-byte title, 64 KiB summary/input, 64 previews, 32 choices,
@@ -363,9 +447,54 @@ blobs, when `ffmpeg` is not on `PATH` or cannot decode the file, and when
 `previews.video_posters` is `false` (default `true`; applies live), and `410`
 like the blob route once retention removed the file.
 
-Sources auto-detect cwd, Git root/branch and host. `--agent`, `--session`, and
-`--cwd` override self-declared, **unverified** provenance, including with
-`--request -`; explicit JSON source fields are otherwise preserved.
+## Request source
+
+`handup ask` and `handup notify` fill missing `source.agent` and
+`source.session` from the calling shell. For each field, the command-line
+flag takes precedence over a value in `ask --request -` JSON, followed by
+the environment. A recognized agent name from `--agent` or JSON limits
+session lookup to that agent's variable. For example, `--agent omp` and
+`--agent omp-coding-agent` both use `PI_SESSION_ID` and preserve the supplied
+agent name. If the variable is missing or blank, the session stays unset.
+With only `--session` or a JSON session, the CLI fills the agent only when
+the detected session ID matches the supplied ID. For a custom agent name, supply
+the session with `--session` or `source.session` in the request JSON.
+Otherwise its session remains unset.
+
+| Shell variable, in fallback order | Default agent |
+| --- | --- |
+| `CODEX_THREAD_ID` | `codex` |
+| `CLAUDE_CODE_SESSION_ID` | `claude-code` |
+| `GEMINI_SESSION_ID` | `gemini` |
+| `CURSOR_AGENT_CHAT_ID` | `cursor` |
+| `OPENCODE_SESSION_ID` | `opencode` |
+| `PI_SESSION_ID` | `omp` |
+| `HERMES_SESSION_ID` | `hermes` |
+
+With multiple nonblank variables on Linux, handup compares the IDs with the
+parent processes' environments to find the one set closest to the calling
+shell. For example, an omp shell launched from Codex can inherit
+`CODEX_THREAD_ID` and add `PI_SESSION_ID`. The added ID identifies the
+inner omp session. The table order breaks ties among IDs set together and
+applies when ancestry is unavailable, including on macOS and Windows.
+Pass `--session` to resolve an ambiguous match. A shell with none of these
+variables leaves both defaults unset.
+
+omp exports `PI_SESSION_ID` in its Bash tool. Shell export and agreement
+with hook IDs still need live confirmation for Claude Code, Codex, Gemini CLI
+and Cursor. To check your version, run `handup notify --title x --json` in
+the agent's shell tool and compare `source.session` with the hook's session
+ID (Cursor's `conversation_id`). OpenCode 2.4.5 exports `OPENCODE_SESSION_ID`,
+which matched the plugin's tool hook `sessionID` in a live check.
+Whether it matches the plugin's `session.idle` event `sessionID` still needs
+live verification. If the session ID is missing or blank and `OPENCODE` or
+`OPENCODE_PID` is set, automatic detection leaves the agent and session unset.
+
+Source fields are self-declared, **unverified** provenance. The CLI also
+detects cwd, Git root/branch and host. Both commands accept `--cwd`,
+`--session-title`, `--model` and `--effort`. When supplied, the model
+(for example `anthropic/claude-opus-5-5`) and reasoning effort
+(for example `medium`) appear in the [session details](desktop.md#session-details).
 
 ## Timeouts, dedupe and durability
 
@@ -469,6 +598,7 @@ handup config set keys.approve shift+y
 handup config set keys.help f1
 handup config set updates.check false        # no daily update check or notice
 handup config set updates.auto_install true  # daemon installs it when idle (install-script copies only)
+handup config set crash_reports.auto_send true  # send crash reports without asking (default false)
 handup config get keys.approve
 ```
 
@@ -560,7 +690,7 @@ or History), including unchanged defaults and built-in keys. `mod` conflicts
 with both the equivalent `ctrl` and `meta` binding, so the config works across
 platforms. Disjoint-view actions may share a key. Built-in `Esc`, `Enter`,
 arrows/Shift+arrows, `g`, `Home`/`End`, `Space`, `Tab`, `Backspace`, `1`–`9`,
-`[`/`]`, `{`/`}`, and `mod+enter` remain reserved where they apply and cannot be remapped
+`[`/`]`, `{`/`}`, the zoom keys (`mod+=`, `mod++`, `mod+-`, `mod+0`) and `mod+enter` remain reserved where they apply and cannot be remapped
 (`mod+shift+enter` is free). `g` and `Home` are reserved for `first`, and
 `End` for `last` even if `last` is remapped; Home/End also move through question
 answers. A conflict with Home/End names `first`/`last`, respectively.
@@ -657,15 +787,25 @@ handup storage clean history --older-than 30d  # resolved requests, audit, unsha
 handup storage clean files --older-than 1w     # only files; decisions and audit stay
 handup storage clean history --keep 100        # all but the newest 100 resolved requests
 handup storage clean history --all --json      # every resolved request
+handup storage clean history --agent codex --kind info --older-than 7d
+handup storage clean files --session build-42 --all
 ```
 
+Both targets accept optional filters. `--agent` matches the exact source agent
+and `--session` matches the exact session ID. `--kind` accepts `approval`
+(command, edit, review and custom requests), `question`, or `info` (also
+`notice`). A request must match every supplied filter. In the examples above,
+the first filtered cleanup removes only Codex notices resolved more than seven
+days ago. The second removes files used exclusively by resolved requests from
+session `build-42`.
+
 `clean` needs `--older-than DURATION` (at least `1d`, rounded down to whole days),
-`--keep N` (keep the newest N resolved requests; with `--older-than`, both
+`--keep N` (keep the newest N matching resolved requests; with `--older-than`, both
 apply) or `--all`. Requests resolved in the same millisecond as the last one
 kept stay too. It starts a background cleanup on the daemon, follows its progress
 and prints what it removed; it exits 0 when the cleanup finished and 1 when it
-was cancelled or failed. Pending requests are never touched, nor files a pending
-(or, for `files`, a newer) request references. `history` deletes resolved
+was cancelled or failed. Pending requests and files referenced by any request
+outside the cleanup scope stay. `history` deletes resolved
 requests with their audit events and the files no remaining request uses;
 `files` removes only files and keeps the metadata, so later downloads return 410
 Gone. Only one cleanup runs at a time (409 otherwise). It works in small
@@ -678,8 +818,8 @@ Storage endpoints (local, plus the paired-device scope noted):
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /v1/storage` | Usage, retention, running or last cleanup. `view` |
-| `GET /v1/storage/estimate?target=history\|files&older_than_days=N&keep_newest=N` | What a cleanup would remove now (requests, files, approximate bytes); `0`/absent disables each limit (both = every resolved request). `view` |
-| `POST /v1/storage/cleanup` | Body `{target, older_than_days?, keep_newest?}`; 202 with the job, 409 with the running `job`. `decide` |
+| `GET /v1/storage/estimate?target=history\|files&older_than_days=N&keep_newest=N` | Accepts optional `agent`, `session` and `kind` query parameters. Returns matching requests, files and approximate bytes. Zero or absent disables each age/count limit. `view` |
+| `POST /v1/storage/cleanup` | Body `{target, older_than_days?, keep_newest?, agent?, session?, kind?}`; 202 with the job, 409 with the running `job`. `decide` |
 | `GET /v1/storage/cleanup/{id}` | Progress: `state` (`running`, `done`, `cancelled`, `failed`), `done`/`total`, deleted counts, `bytes_freed`, `compacting`. `view` |
 | `POST /v1/storage/cleanup/{id}/cancel` | Stops after the current batch; what was removed stays removed. `decide` |
 | `PUT /v1/storage/retention` | Body `{keep_days?, files_keep_days?}` (0–36500, 0 = forever / with request). Saves to the daemon's config file and applies without a restart; a shorter period starts a cleanup at once (`job` in the response, null if another cleanup runs). `decide` |
@@ -701,6 +841,15 @@ directory next to `token`.
 `daemon.listen` must be loopback; remote access is a separate listener
 (`remote.mode`) that accepts paired device tokens and named submit tokens. See
 [remote access](remote.md) and the generated [OpenAPI](openapi.json).
+
+`GET /v1/sessions/summary?session=ID[&agent=A]` returns
+`{requests, pending, first_at, last_at}` for one session: how many requests it
+has sent (pending and kept history), how many are still pending, and the Unix-ms
+time of the first and latest (`null` with no requests). `agent` narrows the match
+to one agent. Paired devices need `view` scope.
+
+`GET /v1/diagnostics` is local only (paired devices get 404); see
+[crash reports and diagnostics](#crash-reports-and-diagnostics).
 
 ### Delete requests
 
@@ -755,7 +904,7 @@ need `view`, included in `decide`). Each JSON message has `type` and its payload
 
 | `type` | Payload |
 | --- | --- |
-| `request.created`, `request.decided`, `request.expired`, `request.cancelled` | `request`: the request with its current status; an auto-handled request arrives already decided |
+| `request.created`, `request.decided`, `request.expired`, `request.cancelled` | `request`: the request with its current status; an auto-handled request arrives already decided. The last three also carry `waited`: an active or recent `/wait` long poll (3s grace), not confirmation of receipt ([hooks](integrations/hooks.md)) |
 | `request.updated` | `request`: desktop run started, stop requested, claim released or interrupted (`request.run`) |
 | `request.deleted` | `request`: the removed request's last snapshot; remove it from lists/caches. Pending deletions emit `request.cancelled` first |
 | `yolo.changed` | `yolo`: the mode and timer after a change or timer expiry |
@@ -888,6 +1037,39 @@ shows the last check, an available version and the last failure (WARN), and
 `handup version` adds a line when a newer release is known. Neither contacts the
 network. The feed is `https://gethandup.dev/updates/releases.json`, with GitHub
 Releases as the fallback.
+
+## Crash reports and diagnostics
+
+Nothing about a crash or your machine is sent unless you say so. If the daemon
+or the desktop app panics, a redacted crash file (version, platform, panic
+message, location and backtrace; no tokens, license keys, emails, hostnames or
+home paths, and no request contents) is written to `<state dir>/crashes`; the
+newest five are kept. The next time the daemon starts, the inbox shows one
+request, **handup crashed last time — send report?**, with the exact text:
+
+| Answer | Effect |
+| --- | --- |
+| **Send** | Posts the reports to the support endpoint at gethandup.dev and deletes the files |
+| **Always send** | Sends, and sets `crash_reports.auto_send: true` so later crashes are sent at the next start without asking |
+| **Don't send** | Deletes the files and sends nothing |
+
+Cancelling or letting it expire keeps the files and asks again at the next
+start. A failed send keeps the files and posts an info notice.
+`crash_reports.auto_send` (default `false`) is the only setting; turn it off
+again with `handup config set crash_reports.auto_send false`.
+
+`handup report --diagnostics` (not with `--feature` or `--question`) prints a
+diagnostics text to stderr and opens the support page with it in the URL
+fragment, which the browser never sends. The page shows a preview and an
+**Include diagnostics** checkbox, ticked for `--diagnostics`, and sends the
+text only when it is ticked. The text is at most 48 KiB: handup version and
+platform, `handup doctor --json`, the effective config and the daemon log tail,
+with tokens, license keys, emails, hostnames and home paths redacted. It never
+holds request contents, previews or decisions. **Report a bug** in the desktop
+app attaches the same text, unticked; on the **Something went wrong** screen it
+adds the error message and stack. The same text is
+local `GET /v1/diagnostics` (`{"text": …}`); paired devices get 404, so phones
+and remote browsers report without it.
 
 ## Uninstall
 

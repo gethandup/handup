@@ -20,7 +20,9 @@ Older versions kept rules in a separate `rules.yaml` beside the config. On start
 
 Rules are evaluated top to bottom; the **first matching rule wins**, including `ask`. All fields in a matcher must match. Supported fields are `agent`, `kind`, `command` (Rust regex), `cwd` and `repo` (globs, with `~` expanded using the daemon's HOME), `tool`, `risk`, and `session`. Missing source fields do not match. `command` comes from command previews (shell or joined argv, outer whitespace trimmed); `tool` comes from the request's optional `tool` field, or `input.tool`/`input.tool_name`. Actions are `approve`, `deny`, `ask`, and `dismiss`. Optional `risk` overrides request risk; optional `feedback` is valid only for deny. `ask` leaves the request pending and only adjusts risk.
 
-An `approve` or `deny` rule never answers a request that only a person can answer unless its matcher names the request's `kind`: questions (`kind: question`), forms (`input.fields`), free-text answers (`input.allow_free_text`), a feedback policy (`input.feedback: required_on_deny`), and requests with several (or no) approve options. Such requests skip the rule and continue to the next one, so a broad rule such as `match: {agent: omp}` (or a project or session scoped allow) still asks you a question the agent sent. To auto-answer some of them on purpose, name the kind and narrow it further, for example by risk or by a `tool` tag the sender sets: `match: {agent: my-bot, kind: question, risk: low}` picks the first approve option of that bot's low-risk questions, while its medium and high-risk ones still reach you. An `ask` rule still matches them, so it can raise their risk.
+An `approve` or `deny` rule never answers a request that only a person can answer unless its matcher names the request's `kind`: questions (`kind: question`), forms (`input.fields`), free-text answers (`input.allow_free_text`), a feedback policy (`input.feedback: required_on_deny`), and requests with several (or no) approve options. Such requests skip the rule and continue to the next one, so a broad rule such as `match: {agent: omp}` (or a project or session scoped allow) still asks you a question the agent sent. To auto-answer some of them on purpose, name the kind and narrow it further, for example by risk or by a `tool` tag the sender sets: `match: {agent: my-bot, kind: question, risk: low}` can pick the first approve option of that bot's low-risk questions when the option alone answers the question. An `ask` rule still matches them, so it can raise their risk.
+
+If the matching rule has no corresponding option, lacks required deny feedback, or tries to approve a question that requires answers, the request stays pending. The daemon emits `request.created` and applies the usual notification settings.
 
 Info notices (`kind: info`) are matched only by `dismiss` rules, and `dismiss` rules match only info notices: an `approve`, `deny` or `ask` rule never touches a notice, and a `dismiss` rule never touches anything else. A `dismiss` rule whose matcher sets `kind` to anything but `info` is a config error. A matching notice is recorded as `status: dismissed` (option `dismiss`) with `decided_by: rule` and `rule_id`, and sends no notification. Use it to silence a sender of unwanted notices:
 
@@ -104,6 +106,11 @@ A mute needs `--agent`, `--session`, or both; every field it names must match, s
 All four settings apply live. The API is `GET /v1/floods` (`[{agent, session, session_title, count, pending, since, muted}]`, `since` in Unix ms), `POST /v1/floods/dismiss` with `{"agent": "…", "session": "…"}`, `GET /v1/mutes`, `POST /v1/mutes` with `{"agent", "session", "for", "dismiss_notices"}` (returns `{id, agent, session, until, dismiss_notices}`), `DELETE /v1/mutes/{id}` and `DELETE /v1/mutes` for all. A `floods.changed` event (`{type, floods}`) is sent when a source starts or stops flooding or its muted state changes, and `mutes.changed` (`{type, mutes}`) on every mute change, including when a timer ends. Paired `view` devices can read both lists; changing them needs `decide` scope.
 
 ## Scoped allow
+
+If handup approves a request but cannot save the rule, the approval still
+counts for that request. Do not repeat the action. Look for **Request approved,
+but rule not saved** in the inbox and check your rules and config before trying
+to save another rule.
 
 ```sh
 handup approve ID --scope session

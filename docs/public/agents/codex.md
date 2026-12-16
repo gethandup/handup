@@ -31,7 +31,11 @@ The reversible installer merges `handup hook codex` into `$CODEX_HOME/hooks.json
 
 ## Behavior and fallback
 
-The `PermissionRequest` hook runs only when Codex requests permission, not on commands already allowed by its sandbox or rules. Bash becomes a command preview; other tools show tool-input JSON. Requests carry `source.agent=codex`, the session ID, and cwd. A human can deny with `handup deny ID -m 'Use staging instead'`, and Codex receives that feedback as `decision.message`. Approval returns only `behavior: allow`; denial, cancellation, and expiration return `behavior: deny` with feedback or a safe default. Codex never receives `updatedInput` or `updatedPermissions`: this hook cannot revise the tool call or grant Codex-native persistent permissions.
+In the shell tool, `handup ask` and `handup notify` use agent `codex` and
+`CODEX_THREAD_ID` when available. Check it against the hook's `session_id`
+in your version, or pass `--session` explicitly.
+
+The `PermissionRequest` hook runs only when Codex requests permission, not on commands already allowed by its sandbox or rules. Bash becomes a command preview; other tools show tool-input JSON. Requests carry `source.agent=codex`, the session ID, cwd, and the hook input's `model` as `source.model` (shown in the [session details](../desktop.md#session-details)). A human can deny with `handup deny ID -m 'Use staging instead'`, and Codex receives that feedback as `decision.message`. Approval returns only `behavior: allow`; denial, cancellation, and expiration return `behavior: deny` with feedback or a safe default. Codex never receives `updatedInput` or `updatedPermissions`: this hook cannot revise the tool call or grant Codex-native persistent permissions.
 
 Exception: desktop **Run** approves the handup request with `run_result`, but
 the hook returns `behavior: "deny"` and `decision.message` contains the run
@@ -39,7 +43,7 @@ summary and **do not run again** instruction. The original command is blocked
 to avoid duplicate execution, including after a failed run; consume the result
 rather than retrying. See [result fields](mcp.md#desktop-run-results).
 
-`handup approve ID --scope session` creates a handup rule for matching repeat requests in that session; the daemon handles these repeats automatically, with rule audit metadata. Agents must not grant themselves a scope. If the daemon is unreachable or presence routes to the keyboard, the hook prints no decision, leaving Codex's native permission handling in place. It never grants fallback approval and does not auto-start a missing daemon.
+`handup approve ID --scope session` creates a handup rule for matching repeat requests in that session; the daemon handles these repeats automatically, with rule audit metadata. Agents must not grant themselves a scope. If the daemon is briefly unreachable, the permission hook retries for up to a minute. If the outage persists or presence routes to the keyboard, the hook prints no decision, leaving Codex's native permission handling in place. It never grants fallback approval and does not auto-start a missing daemon.
 
 ## MCP and limitations
 

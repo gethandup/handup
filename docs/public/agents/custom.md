@@ -9,7 +9,7 @@ sidebar:
 Use this guide to add handup to an agent or harness without a dedicated adapter
 (your own agent loop, an SDK app, a framework, a CI job). Named clients have
 shorter guides: [Claude Code](claude-code.md), [Codex](codex.md),
-[Cursor](cursor.md), [omp](omp.md).
+[Cursor](cursor.md), [Hermes Agent](hermes.md), [omp](omp.md).
 
 Your harness asks and waits for the human. Ordinary approval permits it to run
 the reviewed action; desktop Run returns `run_result` instead, which the
@@ -42,7 +42,7 @@ Prefer MCP when the model itself decides what needs approval; prefer a hook in
 the harness when every call to a tool must be gated regardless of the model.
 
 **MCP.** Register a stdio server whose command is `handup mcp`, started in the
-project directory. `handup integrate mcp --client claude-code|codex|cursor|omp`
+project directory. `handup integrate mcp --client claude-code|codex|cursor|omp|opencode|hermes`
 writes the entry for known clients; for others add the equivalent of:
 
 ```json
@@ -69,8 +69,12 @@ requests. Routes: [OpenAPI](../openapi.json).
 ```sh
 curl --unix-socket "$XDG_RUNTIME_DIR/handup/handup.sock" \
   -H 'Content-Type: application/json' http://handup/v1/requests \
-  -d '{"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}]}'
+  -d '{"title":"Deploy staging","kind":"command","previews":[{"type":"command","command":{"shell":"./deploy staging"}}]}'
 ```
+
+HTTP takes the full preview schema (`handup schema request`): a command preview
+carries `command.shell` (or `argv`), text-like previews carry `inline`. MCP's
+`content` shorthand is MCP-only; the daemon rejects unknown fields with `400`.
 
 ## 3. Build the request
 
@@ -83,6 +87,7 @@ stored and shown on every paired device.
 | --- | --- |
 | `kind`, `risk` | `command`, `edit`, `review`, `question`, `info`, `custom`; `low`/`medium`/`high` drives notification urgency and rules |
 | `source.agent`, `source.session`, `source.session_title`, `source.cwd` | Who is asking; self-declared, shown to the human and matched by rules |
+| `source.model`, `source.effort` | Optional model id (e.g. `anthropic/claude-opus-5-5`) and reasoning effort (e.g. `medium`); omitted when not sent; display-only, shown in the [session details](../desktop.md#session-details) |
 | `input` | Editable object; the human's edits come back in `decision.fields` |
 | `options` | Custom choices `{id,label,outcome}` (1–32); omit for Approve/Deny |
 | `timeout`, `on_timeout` | Default is no deadline; a duration opts into expiry (`deny` by default) |
@@ -123,7 +128,7 @@ pending. Reattach with the same id:
 
 Never create a second request because a wait timed out. Keep the agent turn
 alive while answers you need are pending unless your client pushes decisions
-(the omp extension and Claude Code's Stop hook mark watched ids with a `handup push active` note).
+(the omp extension, OpenCode plugin and Claude Code's Stop hook mark watched ids with a `handup push active` note).
 
 ## 5. Gate execution on the decision
 

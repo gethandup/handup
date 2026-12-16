@@ -9,8 +9,9 @@ sidebar:
 Agents need the approval contract and usage instructions, not the handup
 application source. Install the compiled program separately using
 [downloads and releases](../downloads.md), then configure [MCP](mcp.md) or the
-appropriate native adapter: [Claude Code](claude-code.md), [Codex](codex.md),
-[Cursor](cursor.md) or [omp](omp.md).
+appropriate agent integration: [Claude Code](claude-code.md), [Codex](codex.md),
+[Cursor](cursor.md), [Hermes Agent](hermes.md) or [omp](omp.md). For OpenCode 2, install the
+[wake plugin](mcp.md#opencode) separately. It does not intercept permissions.
 
 ## Use the installed program
 

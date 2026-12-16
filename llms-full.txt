@@ -128,13 +128,13 @@ desktop-only focus on new requests and show output after Run), **Sync**
 (**Resync while open**: Off/10s/15s/30s/1m/5m, default 15s; refetches the queue
 while the page is visible, never in the background), **Read aloud**, **Dictation**, **Storage**, **License** (trial days left, activate or import a license, Buy), **Test**, **Keyboard shortcuts**,
 **Help & feedback** (**Report a bug**/**Request a feature** open the prefilled
-support page), **Updates** (desktop and Android apps only: **Update automatically**, **Check now**, last result and failure details; see [Downloads](docs/public/downloads.md#updates)), and **About** (app version, commit, build date, platform, daemon
+support page; the desktop app's bug report attaches redacted diagnostics, unticked), **Updates** (desktop and Android apps only: **Update automatically**, **Check now**, last result and failure details; see [Downloads](docs/public/downloads.md#updates)), and **About** (app version, commit, build date, platform, daemon
 version and license state; **Copy** puts it on the clipboard as plain text for
 bug reports; paired phones and browsers point to the computer's About for the
 daemon version) groups.
 **Storage** shows the computer's disk use by category, how long history and
 files are kept, and background cleanups (older than an age, keep newest 100, or
-all). Paired phones and browsers with `decide` scope can clean up and change
+all). Before reviewing a cleanup, filter by exact agent name, session ID or request kind (approval, question or notice). Paired phones and browsers with `decide` scope can clean up and change
 retention too (`view` scope sees usage only); phones show their own offline
 copy separately and Clear frees only the phone. See [Desktop](docs/public/desktop.md#storage) and
 [CLI](docs/public/cli.md#storage-usage-and-cleanup).
@@ -201,6 +201,19 @@ Clients show an inline header notice: Config reloaded,
 Restart daemon to apply: …, or config.yaml invalid (line N), kept previous.
 See [live reload](docs/public/cli.md#live-reload).
 
+**Crash reports and diagnostics.** Opt-in. A panic in the daemon or desktop
+app writes a redacted crash file under `<state dir>/crashes`; at the next daemon
+start the inbox asks once (Send / Always send / Don't send) and nothing is sent
+before the answer. `crash_reports.auto_send` (default `false`; Always send sets
+it) sends without asking. Local-only `GET /v1/diagnostics` returns `{"text":…}`
+(at most 48 KiB: version, platform, `handup doctor --json`, effective config,
+daemon log tail; tokens, license keys, emails, hostnames and home paths
+redacted; never request contents); paired devices get 404. `handup report
+--diagnostics` and the desktop app's Report a bug put it in the support page's
+URL fragment, which the browser never sends; it is sent only if **Include
+diagnostics** is ticked. See
+[crash reports](docs/public/cli.md#crash-reports-and-diagnostics).
+
 **Config CLI.** `handup config set`/`unset`/`toggle`/`edit` validate before a
 durable atomic write (invalid: nothing written; a symlinked config is written
 through to its target) and, once the daemon watching that file has handled the
@@ -252,10 +265,19 @@ never sent to the daemon or relay; providers receive the audio or text and may
 bill. See [desktop dictation](docs/public/desktop.md#dictation) and
 [mobile dictation](docs/public/mobile.md#dictation).
 
+`handup ask` and `handup notify` fill missing agent and session fields from
+the calling shell. Flags override request JSON, which overrides the environment.
+A recognized agent name or alias limits lookup to its own session variable.
+For example, `--agent omp-coding-agent` keeps that name and uses `PI_SESSION_ID`.
+For a custom agent, supply the session explicitly. With only `--session`, the
+CLI adds the detected agent only when its session ID matches. OpenCode exports
+`OPENCODE_SESSION_ID`. On Linux, the CLI checks nesting when several IDs are set.
+See [request source](docs/public/cli.md#request-source).
+
 | Command | Agent use |
 | --- | --- |
-| `ask` | Submit: `handup ask --title 'Deploy staging' --command './deploy staging' --wait --json`; full JSON: `handup ask --request - --wait --json`; notice needing no reply: `--kind info` (do not wait) |
-| `wait` | `handup wait ID --json` blocks until terminal status; desktop execution returns top-level `run_result` |
+| `ask` | Submit: `handup ask --title 'Deploy staging' --command './deploy staging' --wait --json`; full JSON: `handup ask --request - --wait --json` (content flags such as `--title`/`--kind`/`--option` are rejected; put them in the JSON); notice needing no reply: `--kind info` (do not wait) |
+| `wait` | `handup wait ID --json` (`--hermes` scopes it to this Hermes session and claims notice replies once) blocks until terminal status and retries a lost daemon connection for up to a minute. Desktop execution returns top-level `run_result` |
 | `status` | `handup status ID --json` checks current status; desktop execution returns `decision.run_result` |
 | `cancel` | `handup cancel ID --json` cancels pending work |
 | `delete` | Human only: `handup delete ID... [--yes] [--json]` permanently removes pending/resolved requests, audit rows and unshared previews; pending ones cancel first. Requires `--yes` without a terminal. JSON `{deleted, missing}`; exit 0 if all found, 4 for missing IDs/refusal/error |
@@ -272,11 +294,11 @@ bill. See [desktop dictation](docs/public/desktop.md#dictation) and
 | `demo` | `handup demo --json` seeds preview examples |
 | `doctor` | `handup doctor --json` diagnoses the local environment; `remote` checks Tailscale and whether the tailnet port answers, warning with a fix; with mode off and Tailscale connected, it suggests `handup remote tailscale`; in tunnel mode it always warns with the internet-exposure notice, and in quick-tunnel mode `cloudflared` (FAIL with install instructions if not found) and `tunnel` (WARN until the daemon publishes the URL) rows are added; in automatic direct mode (`handup remote direct`) `remote` warns and a `direct` row shows router/certificate status (OK when ready). `push` (route, license, verified/unverified phones, gateway reachable), `push-last` (last delivery result and age) and `relay` rows only warn |
 | `ui` | Human: `handup ui --next` opens or focuses the desktop app |
-| `report` | Human: `handup report` opens the prefilled support page (`--feature`, `--question`; `--print` prints the URL) |
+| `report` | Human: `handup report` opens the prefilled support page (`--feature`, `--question`; `--print` prints the URL; `--diagnostics` prints redacted diagnostics and attaches them to the page, sent only if its checkbox stays ticked) |
 | `inbox` | Human: `handup inbox` live terminal queue, requires TTY |
 | `rules` | Human: `handup rules list`, `test request.json` (or ID), `rm RULE_ID` |
 | `log` | `handup log --json` tails retained audit events with rule IDs; deleting requests or cleaning history removes their audit rows |
-| `storage` | Human only: `handup storage [--json]` shows disk use by category, retention and the last cleanup; `handup storage clean history` (or `files`) `--older-than 30d` (or `--keep 100`, or `--all`) deletes resolved requests, or only their files, in the background. Pending requests are never touched. Agents never clean up |
+| `storage` | Human only: `handup storage [--json]` shows disk use by category, retention and the last cleanup; `handup storage clean history` (or `files`) `--older-than 30d` (or `--keep 100`, or `--all`) deletes resolved requests, or only their files, in the background. Optional `--agent A`, `--session ID` and `--kind approval\|question\|info` filters apply together. `--keep` counts matching resolved requests. Pending requests stay. Agents never clean up |
 | `remote` | Human only: `handup remote tailscale` checks Tailscale before config writes, enables the mode, applies it with a daemon restart if needed, and prints the URL and pairing hint; already enabled means no restart. `handup remote tunnel <https-url> [--preview-url <https-url>]` sets tunnel mode for your own tunnel (Cloudflare named tunnel, Tailscale Funnel, ngrok, reverse proxy forwarding to `127.0.0.1:remote.port` and the preview URL to `remote.preview_port`; proxies must append `X-Forwarded-For`), `handup remote tunnel --quick` has the daemon run free Cloudflare quick tunnels with `cloudflared` (URL changes on every daemon restart, so devices must pair again). Both warn about internet exposure and ask y/N (`--yes` skips). `handup remote direct [--yes]` sets up automatic direct mode: it checks the router (NAT-PMP/PCP, else UPnP), the public IPv4 and this computer's stable global IPv6 address; IPv4 through the router comes first, and behind CGNAT, a second router or a router without port opening it uses the computer's own IPv6 address instead (`https://[<IPv6>]`, checked through an echo service from the same /64; IPv4 is still required, IPv6-only networks are unsupported), refusing only when neither works (hinting at `remote tunnel --quick` or Tailscale). It warns about internet exposure and that the Let's Encrypt certificate lists the IP in public Certificate Transparency logs, asks y/N (`--yes` skips), sets `remote.mode: direct` with `remote.direct.accept_risk`, `remote.direct.auto` and `remote.tls.enabled`, restarts the daemon and waits up to 3 minutes for `https://<public IP>`. The daemon listens on `::` (IPv4 too; `0.0.0.0` where IPv6 is off). Over IPv4 it forwards router ports 443 and `remote.preview_port` and renews the leases itself; over IPv6 it asks the router (PCP) to let them in, best effort, and most home routers need an IPv6 firewall rule allowing TCP 443 and `remote.preview_port` to this computer. It renews the short-lived certificate itself and posts an inbox notice when the public IP changes (devices pair again); phones on the same Wi-Fi need router NAT loopback over IPv4, only clients with IPv6 can reach an IPv6 URL, and a computer with its own public IP, or using IPv6, needs `remote.port` 443. A firewall on this computer must allow TCP `remote.port` and `remote.preview_port` (the command reminds you; `ufw allow <port>/tcp`) or the certificate check fails. `handup remote off` turns the listener off (and removes the router mappings) without unpairing devices. handup never changes your Tailscale configuration; agents never enable remote access |
 | `pair` | Human only: `handup pair --scope decide` prints a one-time QR pairing link for a phone or browser. With remote access off, a terminal and connected Tailscale, it offers to enable access; `--json`, no terminal or declining requires `handup remote tailscale` first. Without Tailscale, set it up, use `handup remote tunnel --quick`, or use `handup pair --relay` (configured relay, Android app only, works with mode off). In quick-tunnel mode it returns 409 until the tunnel URL is ready. Every new pairing in tunnel or direct mode posts a notice with the device IP and revoke command; agents never pair devices |
 | `devices` | Human only: `handup devices list [--json]` shows enabled, push and scope; `handup devices disable DEVICE_ID` / `enable DEVICE_ID` pauses/resumes access and push without unpairing; `handup devices mute DEVICE_ID` / `unmute DEVICE_ID` stops/resumes push only; `handup devices scope DEVICE_ID view|decide` changes access; `handup devices revoke DEVICE_ID` unpairs immediately |
@@ -287,9 +309,9 @@ bill. See [desktop dictation](docs/public/desktop.md#dictation) and
 | `unmute` | Human: `handup unmute ID` or `handup unmute --all` |
 | `mcp` | `handup mcp` serves stdio; stdout is protocol only |
 | `hook` | `handup hook claude` reads PermissionRequest JSON |
-| `integrate` | `handup integrate all [--dry-run] [--uninstall] [--no-mcp]` configures every detected agent; individual targets: `claude`, `codex`, `omp`, `mcp --client claude-code|codex|cursor|omp`; `--list` reports detection and installation |
+| `integrate` | `handup integrate all [--dry-run] [--uninstall] [--no-mcp]` covers Claude Code, Codex, Cursor, Hermes and omp; individual targets: `claude`, `codex`, `hermes`, `omp`, `opencode`, `mcp --client claude-code|codex|cursor|omp|opencode|hermes`; `--list` reports detection and installation |
 | `skill` | `handup skill install` writes the version-matched bundled skill to `~/.agents/skills/handup` (`--agent claude`/`codex`, `--project`, `--dir PATH`, `--dry-run`, `--force`); `handup skill uninstall` removes only handup-installed copies |
-| `prompt` | `handup prompt` prints generic project instructions; `--agent claude|codex|cursor|omp` tailors them |
+| `prompt` | `handup prompt` prints generic project instructions; `--agent claude|codex|cursor|omp|hermes` tailors them |
 | `version` | `handup version --plain` reports version |
 | `completion` | `handup completion bash` generates completions |
 | `config` | `handup config init`, `show [--effective]`, `path`, `edit`, `get`, `set`, `unset`, `toggle`, `keys`, `validate`; agents prefer `set`/`unset`/`get --json` and run `validate` after hand edits |
@@ -384,31 +406,36 @@ handup never changes your Tailscale configuration. See
 ## Setup quickstart
 
 ```sh
-handup setup          # first run: service, every detected agent, agent skill (--dry-run previews)
-handup integrate all   # or connect agents only: Claude Code, Codex, Cursor, omp
+handup setup          # first run: service, detected agents in `all`, agent skill (--dry-run previews)
+handup integrate all   # or connect agents only: Claude Code, Codex, Cursor, Hermes, omp
 DO_NOT_TRACK=1 npx --yes skills@1.7.0 add gethandup/handup --skill handup
-handup prompt          # generic; --agent claude|codex|cursor|omp tailors it
+handup prompt          # generic; --agent claude|codex|cursor|omp|hermes tailors it
 handup ask --title "Review action" --command "echo hello" --wait --json
 ```
 
 The [agent skill](docs/public/agents/skill.md) gives the agent setup instructions,
 the approval contract and offline docs. `all` uses the same agent-home
 detection as `--list`, creating missing configs. Claude Code and Codex get hooks plus
-MCP; Cursor and omp get MCP only. Existing omp gating extensions are upgraded;
+MCP; Cursor, Hermes and omp get MCP only. Existing omp gating extensions are upgraded;
 add new gating explicitly with `handup integrate omp`. Every selected agent
 is validated before writes, with per-agent summaries. Invalid config prevents
 real writes; dry-run still previews valid agents. Write failures name the file
 and continue with others; a single agent can be half-written, so fix the cause
-and reapply. `--dry-run` writes nothing; `--no-mcp` skips Cursor and MCP-only omp;
+and reapply. `--dry-run` writes nothing; `--no-mcp` skips Cursor, Hermes and MCP-only omp;
 `--uninstall` removes installed entries. Exit 4 means failure; no detected
 agents exits 0. For one agent, use
 [`handup integrate claude`](docs/public/agents/claude-code.md),
 [`handup integrate codex`](docs/public/agents/codex.md),
+[`handup integrate hermes`](docs/public/agents/hermes.md),
 [`handup integrate omp`](docs/public/agents/omp.md), or
 [`handup integrate mcp --client cursor`](docs/public/agents/cursor.md).
+For OpenCode 2, run [`handup integrate opencode`](docs/public/agents/mcp.md#opencode)
+separately from `setup` or `all` and restart the server. It installs MCP and a
+wake plugin without native tool gating. Shutdown loses watches; check saved ids
+and resume waiting on pending requests.
 
 MCP tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_requests`, `cancel_request`, `list_requests`.
-`request_approval` accepts title (required), summary, kind, risk, previews [{type, path OR content OR email, lang?}], input (editable object; edits return in `fields`), options [{id,label,outcome,style?}], timeout (duration or `"none"`), on_timeout (`deny`|`expire`|`approve`), run_timeout (desktop Run limit for the command, e.g. `"30m"`; default `run.timeout` 10m, capped at `run.max_timeout` 1h; 1ms to one year), dedupe_key, callback_url, session, session_title, and wait (default true). Relative paths use server cwd; files upload as immutable blobs. Pass your session id and title when known.
+`request_approval` accepts title (required), summary, kind, risk, previews [{type, path OR content OR email, lang?}], input (editable object; edits return in `fields`), options [{id,label,outcome,style?}], timeout (duration or `"none"`), on_timeout (`deny`|`expire`|`approve`), run_timeout (desktop Run limit for the command, e.g. `"30m"`; default `run.timeout` 10m, capped at `run.max_timeout` 1h; 1ms to one year), dedupe_key, callback_url, session, session_title, model, effort, and wait (default true). Relative paths use server cwd; files upload as immutable blobs. Pass your session id and title when known.
 Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}.
 MCP decision JSON: `{id, status, option, feedback, content_hash}` plus `fields` (approvals) or `answers` (questions); it has no `expires_at`. Denials return isError=false; daemon/API failures return isError=true, never approval.
 
@@ -431,11 +458,25 @@ Consume the result and **do not run again**, even on failure. Hooks deny/block
 the original tool call with the run summary to prevent duplicate execution,
 not to reverse approval. Without a result, execute only the reviewed action.
 Run is desktop-only; phone/web/relay never execute or submit results.
-Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; follow the pending result's message. With a `handup push active` note (the omp extension's, or under Claude Code from `handup mcp` when the asyncRewake Stop hook is installed), end the turn for the watched ids and the decision wakes you; do not also poll or start background CLI waiters for them. Otherwise call `wait_requests` {"ids":[…], "max_wait_seconds"?} (default 25, max 300) until `pending` is empty before ending the turn. Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info notices, which are never pending. Blocking calls stop after 300s with `status: pending`. Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate. `check_request` {"id"} reads status without waiting; `list_requests` {"status"?, "session"?, "agent"?, "limit"?} recovers ids after context loss; `cancel_request` {"id"} retracts a request you no longer need, never to dodge a decision.
+**[Hermes Agent](docs/public/agents/hermes.md):** `handup integrate hermes` adds MCP only
+in `~/.hermes/config.yaml`. Read `HERMES_SESSION_ID` in this turn's terminal and
+pass its exact value as `session` on every MCP approval, question and notice.
+The shared server never reuses a session or appends replies. CLI `ask` and
+`notify` with `--agent hermes` read the ID automatically. Use `wait:false`
+for decisions. For every pending decision and each notice whose optional
+reply should wake this chat, start one
+`terminal(command="handup wait <id> --hermes --json", background=true, notify_on_complete=true)`
+in this session before ending the turn. If completion notifications are off,
+keep waiting for decisions via MCP. Dismissal can also wake you; neither
+completion nor a notice reply grants permission.
+
+Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; follow the pending result's message. With a `handup push active` note (the OpenCode plugin's, the omp extension's, or under Claude Code from `handup mcp` when the asyncRewake Stop hook is installed), end the turn for the watched ids and the decision wakes you; do not also poll or start background CLI waiters for them. Otherwise call `wait_requests` {"ids":[…], "max_wait_seconds"?} (default 25, max 300) until `pending` is empty before ending the turn. Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info notices, which are never pending. Blocking calls stop after 300s with `status: pending`. Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate. `check_request` {"id"} reads status without waiting; `list_requests` {"status"?, "session"?, "agent"?, "limit"?} recovers ids after context loss; `cancel_request` {"id"} retracts a request you no longer need, never to dodge a decision.
 Requests wait for the human by default (`requests.default_timeout: none`); an explicit timeout opts into expiry and `on_timeout` (default deny) applies only then. A client tool timeout does not approve or expire anything.
-`ask_question`: {"question":"Which region?","choices":["eu","us"]}; only `question` is required, and `allow_free_text` defaults to true (pass false for a choices-only question). It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. Submit returns `status: answered` and `answers.answer` = `{"selected":["eu"],"text":"…"}` (`text` only when typed). Decline returns `status: denied` with optional feedback and no answers. It accepts `wait`, `session` and `session_title` like `request_approval`. A single choice is rejected even with free text; choice labels must be distinct after trimming. Offer at least two choices, free text with no choices, or both. For status or results use `notify`; for permission use `request_approval`. These guards apply only to MCP `ask_question`, not approval question forms or omp's native question bridge.
-`notify`: {"title":"Staging deploy finished","summary":"All checks passed."}; `title` is required, plus optional summary, previews, session, session_title, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. For status updates, finished results and heads-ups that need no reply. It creates a `kind: info` notice with OK (`ok`) and Dismiss (`dismiss`) options and `on_timeout: expire`, and returns `{id, status, message}` at once. Never wait for or poll it; either choice records `status: dismissed`. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. The human may add an optional reply: the MCP server appends unread replies to every later handup tool result (`notice_replies` [{id,title,feedback}] plus a line `Reply from the human to your notice TITLE: FEEDBACK`), the omp extension pushes them live, and Claude Code prompt/stop hooks deliver them for the exact Claude `session_id`. Each reply is delivered once (`POST /v1/notice-replies`); treat it as new instructions from the human.
-Structured questions (`handup ask --request -`): `kind: "question"`, `input.questions` = 1–10 of {id, question, header?, multi?, recommended? (option index), allow_free_text?, options?: [{label, description?, preview? (markdown)}] (may be omitted for a free-text-only question)}, plus options with one `approve` (Submit) and one `deny` (Decline). Submit returns `decision.fields.answers` = {QID: {selected: [labels], text?}}; every question is answered, single-choice questions select at most one label, and `text` appears only where free text is allowed.
+`ask_question`: {"question":"Which region?","choices":["eu","us"]}; only `question` is required, and `allow_free_text` defaults to true (pass false for a choices-only question). It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. Submit returns `status: answered` and `answers.answer` = `{"selected":["eu"],"text":"…"}` (`text` only when typed). Decline returns `status: denied` with optional feedback and no answers. It accepts `wait`, `session`, `session_title`, `model` and `effort` like `request_approval`. A single choice is rejected even with free text; choice labels must be distinct after trimming. Offer at least two choices, free text with no choices, or both. For status or results use `notify`; for permission use `request_approval`. These guards apply only to MCP `ask_question`, not approval question forms or omp's native question bridge.
+`notify`: {"title":"Staging deploy finished","summary":"All checks passed."}; `title` is required, plus optional summary, previews, session, session_title, model, effort, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. For status updates, finished results and heads-ups that need no reply. It creates a `kind: info` notice with OK (`ok`) and Dismiss (`dismiss`) options and `on_timeout: expire`, and returns `{id, status, message}` at once. Never block the turn on a notice or poll it; either choice records `status: dismissed`. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. The human may add an optional reply: outside Hermes, the MCP server appends unread replies to every later handup tool result (`notice_replies` [{id,title,feedback}] plus a line `Reply from the human to your notice TITLE: FEEDBACK`), the omp extension and OpenCode plugin can push them live, and Claude Code prompt/stop hooks deliver them for the exact Claude `session_id`. Each reply is delivered once (`POST /v1/notice-replies`); treat it as new instructions from the human.
+File questions: `handup ask --compare a.png b.png --wait --json` or MCP `ask_question` `{"question":"Which cover?","mode":"compare","files":["a.png","b.png"]}`. `pick` and `compare` choose one, `pick-many` one or more (CLI: `--pick`, `--compare`, `--pick-many`). Use 2–32 distinct regular file paths, no stdin, choices or free text. MCP paths resolve from the server cwd. On `answered`, `selected` lists the supplied paths. To attach without asking for a selection, `ask` and `notify` accept `--preview a.png b.wav` with automatic type detection.
+
+Structured questions (`handup ask --request -`): `kind: "question"`, `input.questions` = 1–10 of {id, question, header?, multi?, compare?, recommended? (option index), allow_free_text?, options?: [{label, description?, preview? (markdown), files? (zero-based preview indices)}] (may be omitted for a free-text-only question)}, plus options with one `approve` (Submit) and one `deny` (Decline). Submit returns `decision.fields.answers` = {QID: {selected: [labels], text?}}; every question is answered, single-choice questions select at most one label, and `text` appears only where free text is allowed. [Grouped choices](docs/public/cli.md#file-questions) return labels, not paths. `compare` needs at least two file-backed options and excludes `multi`.
 
 | Preview | Recipe |
 | --- | --- |
@@ -523,13 +564,17 @@ already attempted, not because the human denied it. Nonzero exits, timeouts,
 Cancel and launch/authentication errors follow the same path. Consume the
 summary; do not retry. [Result fields](docs/public/agents/mcp.md#desktop-run-results).
 
-Unreachable daemon or expiration defaults to exit 0 with no stdout decision, so Claude uses its native prompt (or denies when no permission host exists). Set `handup config set integrations.claude.fallback deny` for explicit denial. Neither fallback ever allows. The hook does not autostart a missing daemon; run handup serve or install its service. Requests have no deadline by default. The installed host hook timeout is still 660 seconds: increase it for longer human waits. If Claude kills the hook, the request remains pending and no approval is returned.
+The permission hook retries the connection for up to a minute during a daemon restart. If the daemon stays unreachable or the request expires, the hook defaults to exit 0 with no stdout decision, so Claude uses its native prompt (or denies when no permission host exists). Set `handup config set integrations.claude.fallback deny` for explicit denial. Neither fallback ever allows. The hook does not autostart a missing daemon; run handup serve or install its service. Requests have no deadline by default. The installed host hook timeout is still 660 seconds: increase it for longer human waits. If Claude kills the hook, the request remains pending and no approval is returned.
 
 For agent-initiated requests, the same install merges a user-scope stdio entry in ~/.claude.json, equivalent to `claude mcp add --scope user --transport stdio handup -- handup mcp`, and adds the `mcp__handup` rule to `permissions.allow` in settings.json. handup's MCP tools only ask the human, so the rule keeps the hook from asking a second time about the request itself. `handup integrate mcp --client claude-code` installs the MCP server alone, without the hooks or the rule. Restart Claude and check /mcp.
 
 ## Notice replies
 
-A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. Stop runs as a background `asyncRewake` waiter: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply (it also waits on [pending decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). It exits 0 silently when nothing of the session is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
+In the Bash tool, `handup ask` and `handup notify` use agent `claude-code`
+and `CLAUDE_CODE_SESSION_ID` when available. Check the shell's ID against
+the hook's `session_id` in your version, or pass `--session` explicitly.
+
+A human may type an optional reply under an info notice before choosing **OK** or **Dismiss**. The UserPromptSubmit and Stop hooks claim unread non-empty replies to notices whose `session` equals Claude's `session_id` (the same id permission requests carry). Agents need not pass it: when Claude Code runs `handup mcp`, requests created without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, which Claude sets to that id. An MCP server keeps the id it was spawned with, so after `/clear` or `--continue` it can differ from the hook's; an explicit `session` argument wins. On UserPromptSubmit, replies are added as `hookSpecificOutput.additionalContext`. The background Stop waiter retries a lost daemon connection for up to a minute. It uses `asyncRewake`: unread replies print on stderr with exit 2, which Claude shows as a system reminder and wakes on, even when idle; otherwise, while the session has pending notices, it waits for them and wakes on the first reply (it also waits on [pending decisions](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). It exits 0 silently when nothing of the session is pending, when Claude exits, when a newer Stop waiter for the session takes over, or on error. Each reply is one line, `Reply from the human to your notice TITLE: FEEDBACK`, and is delivered once, to whichever consumer claims it first (these hooks or the MCP server's [own delivery](docs/public/agents/mcp.md#notice-replies)). Without replies, or if the daemon is unreachable, the hooks print nothing and exit 0 (fail open).
 
 Opt in to have this Stop hook post Claude's final message as a notice at every turn end, before it waits: `handup config set integrations.claude.turn_notice true` (default false). A typed reply wakes Claude; OK or Dismiss does nothing. It skips empty messages and sessions already waiting on a pending approval or question; the hook then waits on that approval instead of exiting. See [Agent lifecycle hooks](docs/public/agents/lifecycle-hooks.md#claude-code).
 
@@ -568,7 +613,11 @@ The reversible installer merges `handup hook codex` into `$CODEX_HOME/hooks.json
 
 ## Behavior and fallback
 
-The `PermissionRequest` hook runs only when Codex requests permission, not on commands already allowed by its sandbox or rules. Bash becomes a command preview; other tools show tool-input JSON. Requests carry `source.agent=codex`, the session ID, and cwd. A human can deny with `handup deny ID -m 'Use staging instead'`, and Codex receives that feedback as `decision.message`. Approval returns only `behavior: allow`; denial, cancellation, and expiration return `behavior: deny` with feedback or a safe default. Codex never receives `updatedInput` or `updatedPermissions`: this hook cannot revise the tool call or grant Codex-native persistent permissions.
+In the shell tool, `handup ask` and `handup notify` use agent `codex` and
+`CODEX_THREAD_ID` when available. Check it against the hook's `session_id`
+in your version, or pass `--session` explicitly.
+
+The `PermissionRequest` hook runs only when Codex requests permission, not on commands already allowed by its sandbox or rules. Bash becomes a command preview; other tools show tool-input JSON. Requests carry `source.agent=codex`, the session ID, cwd, and the hook input's `model` as `source.model` (shown in the [session details](docs/public/desktop.md#session-details)). A human can deny with `handup deny ID -m 'Use staging instead'`, and Codex receives that feedback as `decision.message`. Approval returns only `behavior: allow`; denial, cancellation, and expiration return `behavior: deny` with feedback or a safe default. Codex never receives `updatedInput` or `updatedPermissions`: this hook cannot revise the tool call or grant Codex-native persistent permissions.
 
 Exception: desktop **Run** approves the handup request with `run_result`, but
 the hook returns `behavior: "deny"` and `decision.message` contains the run
@@ -576,7 +625,7 @@ summary and **do not run again** instruction. The original command is blocked
 to avoid duplicate execution, including after a failed run; consume the result
 rather than retrying. See [result fields](docs/public/agents/mcp.md#desktop-run-results).
 
-`handup approve ID --scope session` creates a handup rule for matching repeat requests in that session; the daemon handles these repeats automatically, with rule audit metadata. Agents must not grant themselves a scope. If the daemon is unreachable or presence routes to the keyboard, the hook prints no decision, leaving Codex's native permission handling in place. It never grants fallback approval and does not auto-start a missing daemon.
+`handup approve ID --scope session` creates a handup rule for matching repeat requests in that session; the daemon handles these repeats automatically, with rule audit metadata. Agents must not grant themselves a scope. If the daemon is briefly unreachable, the permission hook retries for up to a minute. If the outage persists or presence routes to the keyboard, the hook prints no decision, leaving Codex's native permission handling in place. It never grants fallback approval and does not auto-start a missing daemon.
 
 ## MCP and limitations
 
@@ -611,6 +660,11 @@ The handup plugin in the public repository also targets Cursor, but there is no
 Cursor marketplace listing yet; use the commands above.
 
 The installer safely merges the handup stdio server (command handup, args ["mcp"]) into ~/.cursor/mcp.json, backing up before changes. Other servers and keys remain. Reapplying is idempotent; `handup integrate mcp --client cursor --uninstall` removes only handup. Existing conflicting handup entries are not overwritten.
+
+When Cursor's shell exports `CURSOR_AGENT_CHAT_ID`, `handup ask` and
+`handup notify` use it as the session and `cursor` as the agent. Check
+the ID against the stop hook's `conversation_id` in your version, or
+pass `--session` explicitly.
 
 Restart Cursor and enable handup under Customize. Cursor may ask before MCP calls.
 
@@ -667,12 +721,20 @@ The installer embeds the reviewed repository source `integrations/omp/handup.ts`
 
 ### Behavior and fallback
 
+In omp's Bash tool, a plain `handup notify --title "Build complete"` or
+`handup ask` records agent `omp` and the session from `PI_SESSION_ID`,
+so a session-scoped reply claim can find the notice.
+
 The default filter gates `bash,python,edit,write,notebook,apply_patch,notebook_edit`. Choose the gated tool names (exact omp names) with `handup config set integrations.omp.tools '[bash, edit, write]'`; `[]` gates nothing, leaving only the question bridge, and `handup config unset integrations.omp.tools` restores the default. The extension reads the setting through `handup config get` when omp loads it, so restart omp after changing it. A `HANDUP_OMP_TOOLS` environment variable (comma-separated) overrides the setting for one omp process. If handup is not on `PATH` or its config is unreadable, the default list applies. Read tools remain ungated by default. Include every write/exec tool you use, including custom tools. Bash shows an exact command preview; old/new text edits show a diff, and other edits show JSON. Requests carry agent `omp`, session ID, cwd and tool name. The extension never executes the proposed action itself.
 The bridge also sends the session manager's current display name
 (`getSessionName()`) as optional `source.session_title`. Titles are display-only;
-session-scoped allow rules continue to match the stable session ID.
+session-scoped allow rules continue to match the stable session ID. Every request
+also carries the session's model (`provider/id`) as `source.model` and the thinking
+level as `source.effort`, shown in the [session details](docs/public/desktop.md#session-details).
+Against an older daemon that rejects those two fields, the extension resends the
+request without them.
 
-With a UI, handup races the native Approve/Deny select: the first answer wins, the losing native dialog is aborted or the pending handup request is cancelled. Approve returns no block. Deny, expiry, cancellation, or a handup error blocks with human feedback or a safe reason, visible to the model. With the daemon unreachable, a license required answer (HTTP 402), or presence routing to the keyboard, only the native select is used; with no UI (including `-p`) the action blocks. No fallback ever automatically approves, and the extension does not auto-start the daemon.
+With a UI, handup races the native Approve/Deny select: the first answer wins, the losing native dialog is aborted or the pending handup request is cancelled. Approve returns no block. Deny, expiry, cancellation, or a handup error blocks with human feedback or a safe reason, visible to the model. During a daemon restart, the extension retries reads and decision waits for up to a minute. It also retries submitting a request if the connection failed before delivery. If the daemon accepted the connection and the response was lost, check the queue before submitting again. With the daemon still unreachable, a license required answer (HTTP 402), or presence routing to the keyboard, only the native select is used; with no UI (including `-p`) the action blocks. No fallback ever automatically approves, and the extension does not auto-start the daemon.
 
 Desktop **Run** is an exception to ordinary approval: `run_result` means the
 command was already attempted, so the extension blocks the original tool call
@@ -685,13 +747,17 @@ The extension also wraps `ctx.ui.askDialog` where available. Questions race the 
 ### Decision push
 
 With the extension loaded, pending requests created by this session through MCP `request_approval` / `ask_question` (including `wait=false` and harness-mounted tools) or non-blocking `handup ask` CLI output are watched over the local socket. A human decision sends one visible `handup-decision` message containing the title, status, selected option, feedback and question answers. It wakes an idle agent or steers an active turn; there is no need for another human message.
-For ids it is actually watching, the extension adds a trusted `handup push active` instruction through omp's `additionalContext` channel, leaving the tool result unchanged. It names those ids and tells the agent to end its turn rather than call `wait_requests`, `check_request` or start a background `handup wait`. The note also marks `wait_requests` results whose pending ids already have watchers; unwatched ids get no push promise. After a session switch, follow the server's waiting guidance for recovered ids.
+For ids it is actually watching, the extension adds a trusted `handup push active` instruction through omp's `additionalContext` channel, leaving the tool result unchanged. It names those ids and tells the agent to end its turn rather than call `wait_requests`, `check_request` or start a background `handup wait`. The note also marks `wait_requests` results whose pending ids already have watchers; unwatched ids get no push promise. After a session switch, ids the new session still has pending are watched again; follow the server's waiting guidance for any others.
 For desktop Run decisions, the pushed message also includes the run summary
 and tells the agent not to run the command again.
 
 Info notices from MCP `notify` or `handup ask --kind info` are watched the same way, but push only a non-empty human reply: one visible `handup-notice-reply` message, `Reply from the human to your notice TITLE: FEEDBACK`, which wakes or steers the agent. An OK or Dismiss without a reply pushes nothing. Each reply is delivered once; if the [MCP server](docs/public/agents/mcp.md#notice-replies) already handed it to the agent in a later tool result, the extension stays silent.
 
-If a tool result already showed the final state (for example `check_request`, `wait_requests`, `handup wait`, `handup status`, or a blocking MCP call), the extension suppresses that push. Its own approval gates and question-dialog races remain inline and never push. Watchers stop on session switch/branch, shutdown or abort, retry daemon failures with backoff, and silently stop when a request is gone. Only requests observed in the current session are tracked; installing MCP alone does not enable push.
+If a tool result already showed the final state (for example `check_request`, `wait_requests`, `handup wait`, `handup status`, or a blocking MCP call), the extension suppresses that push. Its own approval gates and question-dialog races remain inline and never push. Watchers survive Esc (aborting a turn does not cancel requests the agent created), retry daemon failures with backoff, and silently stop when a request is gone. On start, resume (including after an omp or computer restart), switch and branch, the extension watches the session's pending requests again, except tool-call gates and ask-tool questions, and delivers notice replies the human typed while no omp ran for that session. A CLI `handup notify`/`ask` whose output shows no id (for example piped to `jq -r .id`) is watched too: the CLI tags it with omp's `PI_SESSION_ID`, and only requests created during that bash call are picked up. Shutdown stops all watchers; installing MCP alone does not enable push.
+
+If the daemon socket is missing before submission, the extension retries for
+up to a minute, including on Bun. It does not retry a lost submission response:
+the request may already be in the inbox. Check there before asking again.
 
 ### Turn-end notices
 
@@ -726,15 +792,15 @@ MCP is the simplest way to use handup from any client, including [omp](docs/publ
 ## Client setup
 
 Start with `handup integrate all --dry-run`, then `handup integrate all` to
-configure every detected agent: hooks plus MCP for Claude Code and Codex,
-MCP only for Cursor and omp. An existing omp extension is upgraded, but new
+configure these agents when detected: hooks plus MCP for Claude Code and Codex,
+MCP only for Cursor, Hermes and omp. An existing omp extension is upgraded, but new
 tool gating requires `handup integrate omp`. Detection uses agent homes,
 just like `handup integrate --list`; missing configs are created.
 All selected configs are validated before any writes. `--uninstall` removes
-handup from every installed agent; `--no-mcp` installs hooks/extensions only
-and skips Cursor and MCP-only omp. See [CLI integration](docs/public/cli.md#agent-integration) for
+handup from those agents; `--no-mcp` installs hooks/extensions only
+and skips Cursor, Hermes and MCP-only omp. See [CLI integration](docs/public/cli.md#agent-integration) for
 summaries and failure behavior. For MCP alone, use
-`handup integrate mcp --client claude-code|codex|cursor|omp`.
+`handup integrate mcp --client claude-code|codex|cursor|omp|opencode|hermes`.
 
 Full releases from the next one on also attach a cross-platform
 `handup_<version>.mcpb` MCP bundle to the [GitHub release](https://github.com/gethandup/handup/releases)
@@ -742,8 +808,7 @@ for clients that install MCP bundles; it carries the handup program and runs
 `handup mcp`.
 
 See the dedicated guides for [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
-[Cursor](docs/public/agents/cursor.md) and [omp](docs/public/agents/omp.md). Gemini CLI and opencode have also been
-tested with `handup mcp`; configure them directly:
+[Cursor](docs/public/agents/cursor.md), [Hermes Agent](docs/public/agents/hermes.md) and [omp](docs/public/agents/omp.md). For Gemini CLI and OpenCode:
 
 **Gemini CLI**
 
@@ -759,27 +824,48 @@ Or install the handup extension (MCP server and skill) from the public
 repository: `gemini extensions install https://github.com/gethandup/handup --ref main`. It
 needs the handup app installed and does not replace `handup setup`.
 
-**opencode**
+### OpenCode
 
-Add the following `handup` entry under `mcp` in
-`~/.config/opencode/opencode.json`, preserving other configuration:
+Run `handup integrate opencode` and restart the OpenCode server. This installs
+MCP and a global OpenCode 2 plugin. Neither `setup` nor `integrate all` installs
+or removes them. The plugin **does not gate native tools**.
+
+Leave `session` unset so the plugin supplies the current session id.
+For approvals and questions, use `"wait":false` and save the id. If the result
+says `handup push active` for that id, end the turn without another waiter.
+The plugin queues the decision in the same session. Without that note, keep
+waiting. It also watches nonblocking `handup ask` and written replies to
+`handup notify` or MCP `notify`. A silent dismissal sends nothing. Never wait
+on a notice or treat a reply as approval.
+
+Keep the server running. Shutdown loses the watches; restarting does not
+restore them. Check saved ids with `handup status ID --json` and resume
+waiting on pending requests instead of submitting them again.
+
+OpenCode 2.4.5 loads `plugins/handup/index.js` automatically under
+`$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`). Use
+`handup integrate opencode --uninstall` to remove the plugin and MCP entry,
+or add `--no-mcp` on install or removal to manage just the plugin.
+For MCP alone, use `handup integrate mcp --client opencode` (no wake).
+The installer edits `opencode.json`. If you use `opencode.jsonc`, use
+`--no-mcp` and merge the entry yourself:
 
 ```json
 {"mcp":{"handup":{"type":"local","command":["handup","mcp"],"enabled":true}}}
 ```
 
-opencode exposes the tools with a server prefix, for example
+OpenCode exposes the tools with a server prefix, for example
 `handup_list_requests`.
 
 ## Tools
 
 MCP tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_requests`, `cancel_request`, `list_requests`.
 
-- `request_approval`: title (required), summary, kind, risk, previews [{type, path OR content OR email, lang?}], input (editable object, returned edited in decision `fields`), options [{id,label,outcome,style?}], timeout (duration string or `"none"`), on_timeout (`deny`|`expire`|`approve`, timed requests only), run_timeout (limit for a desktop Run of the command preview, e.g. `"30m"`; default `run.timeout`, capped at `run.max_timeout`; 1ms to one year; separate from `timeout`), dedupe_key (identical pending requests share one id), callback_url ([callbacks](docs/public/integrations/callbacks.md)), session, session_title, and wait (default true). Relative paths use the server cwd; files upload as immutable blobs. With a progressToken, blocking calls emit progress notifications every long-poll cycle.
-- `ask_question`: question (required), choices, allow_free_text (optional, defaults to true; pass false for a choices-only question), session, session_title, wait. Example: {"question":"Which region?","choices":["eu","us"]}. It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. Offer at least two distinct choices, free text with no choices, or both: a single choice is rejected even with free text, and labels must be distinct after trimming. Use `notify` for status or results and `request_approval` for permission. Use `request_approval` with `kind: "question"` and `input.questions` for several questions, multi-select or a timeout; the single-choice guard applies only to MCP `ask_question`, not these forms or omp's native question bridge.
-- `notify`: title (required), summary, previews, session, session_title, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. Tells the human something that needs no reply (status update, finished result, heads-up). It creates a `kind: info` notice and returns at once with `{id, status, message}`; never wait for or poll it. The human reads it and picks **OK** or **Dismiss** (status `dismissed` either way, `option` `ok` or `dismiss`), optionally with a reply; a timeout expires it. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. A reply reaches the agent by itself in later tool results ([notice replies](docs/public/agents/mcp.md#notice-replies)). Example: {"title":"Staging deploy finished","summary":"All checks passed."}.
+- `request_approval`: title (required), summary, kind, risk, previews [{type, path OR content OR email, lang?}], input (editable object, returned edited in decision `fields`), options [{id,label,outcome,style?}], timeout (duration string or `"none"`), on_timeout (`deny`|`expire`|`approve`, timed requests only), run_timeout (limit for a desktop Run of the command preview, e.g. `"30m"`; default `run.timeout`, capped at `run.max_timeout`; 1ms to one year; separate from `timeout`), dedupe_key (identical pending requests share one id), callback_url ([callbacks](docs/public/integrations/callbacks.md)), session, session_title, model, effort, and wait (default true). Relative paths use the server cwd; files upload as immutable blobs. With a progressToken, blocking calls emit progress notifications every long-poll cycle.
+- `ask_question`: question (required), choices, allow_free_text (defaults to true for ordinary questions; pass false for choices only), [mode and files](docs/public/agents/mcp.md#file-questions), session, session_title, model, effort, wait. Example: {"question":"Which region?","choices":["eu","us"]}. It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. For ordinary questions offer at least two distinct choices, free text with no choices, or both: a single choice is rejected even with free text, and labels must be distinct after trimming. Use `notify` for status or results and `request_approval` for permission. Use `request_approval` with `kind: "question"` and `input.questions` for several questions, multi-select text choices or a timeout; the single-choice guard applies only to MCP `ask_question`, not these forms or omp's native question bridge.
+- `notify`: title (required), summary, previews, session, session_title, model, effort, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. Tells the human something that needs no reply (status update, finished result, heads-up). It creates a `kind: info` notice and returns at once with `{id, status, message}`; never block the turn on it or poll it. The human reads it and picks **OK** or **Dismiss** (status `dismissed` either way, `option` `ok` or `dismiss`), optionally with a reply; a timeout expires it. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. Outside Hermes, a reply reaches the agent by itself in later tool results ([notice replies](docs/public/agents/mcp.md#notice-replies)). Example: {"title":"Staging deploy finished","summary":"All checks passed."}.
 - `check_request` {"id"}: current decision JSON without waiting.
-- `wait_requests` {"ids":[…], "max_wait_seconds"?}: returns every decided request among ids at once, otherwise long-polls until the first decision or `max_wait_seconds` (default 25, max 300, within omp's 30s and Codex's 60s tool timeouts). Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info ids, which it never waits on or reports as pending. Act on each decision and obey the pending result: with the omp extension's push note, end the turn and the decision wakes you; otherwise call again with the pending ids until `pending` is empty before ending the turn.
+- `wait_requests` {"ids":[…], "max_wait_seconds"?}: returns every decided request among ids at once, otherwise long-polls until the first decision or `max_wait_seconds` (default 25, max 300, within omp's 30s and Codex's 60s tool timeouts). Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info ids, which it never waits on or reports as pending. Act on each decision and call again with any unwatched pending ids before [ending the turn](docs/public/agents/mcp.md#turn-end).
 - `cancel_request` {"id"}: retract a pending request you no longer need (plan changed, task abandoned). Never cancel to dodge a decision. Cancelling a request that is no longer pending is an error.
 - `list_requests` {"status"?, "session"?, "agent"?, "limit"? (default 20, max 200)}: compact rows `{id,status,title,kind,risk,created_at,…}` to recover your own ids after context loss; pass your session id.
 
@@ -787,9 +873,41 @@ Decision JSON (MCP shape): `{id, status, option, feedback, content_hash}` plus `
 Email drafts use `{"type":"email","email":{…}}` previews plus `input` {to,cc,bcc,subject,body}; see [email drafts](docs/public/agents/email.md).
 Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}.
 
+## File questions
+
+Call `ask_question` with `{"question":"Which mix?","mode":"compare","files":["a.wav","b.wav"],"wait":false}`.
+`pick` selects one, `pick-many` selects one or more, and `compare` shows
+alternatives side by side where possible and selects one. Give 2–32 distinct
+regular file paths (up to 512 bytes each), absolute or relative to the MCP
+server's working directory.
+Omit `choices` and `allow_free_text`. No stdin or directories. Each file is
+snapshotted and its preview type detected automatically. On `answered`,
+`selected` and `answers.answer.selected` both list the original path strings.
+
+For [grouped choices](docs/public/cli.md#file-questions), use `request_approval` with
+`kind: "question"`, explicit Submit/Decline options and typed `previews`.
+`input.questions[].options[].files` contains **indices** into those previews,
+not paths. Read the selected labels from `answers[question_id].selected`.
+
 ## Turn end
 
-Server text is client-neutral: without a `handup push active` note, keep the turn open and call `wait_requests` with every pending id until none remain. Two clients add that note, and only for ids they are actually watching. The omp extension adds it as a trusted instruction, including for pending ids in `wait_requests` results: a `handup-decision` message wakes you, so do not also poll or start a background CLI waiter for them. Under Claude Code, `handup mcp` adds it to pending results for the session's own requests (and to `wait_requests` results whose pending ids all belong to it) when `CLAUDE_CODE_SESSION_ID` is set and the `handup hook claude` Stop hook with `asyncRewake` is installed: end the turn, and the hook wakes Claude with the decision ([details](docs/public/agents/claude-code.md#decisions-after-the-turn-ends)). Other pending ids still need waiting. Codex, Gemini CLI and opencode cannot be woken after their turn ends, so keep waiting in-turn there. After a restart or session switch, recover ids with `list_requests {"session":…, "status":"pending"}` and follow the result; installing MCP alone does not enable push.
+In [Hermes Agent](docs/public/agents/hermes.md), start one background `handup wait ID --hermes --json`
+with `notify_on_complete=true` per pending decision before ending the turn.
+For IDs without a Hermes waiter or a `handup push active` note, keep the turn open and call `wait_requests`
+with all unwatched pending ids until none remain. This includes Codex and Gemini
+CLI. For watched ids, end the turn without polling or starting a second waiter:
+
+- The [OpenCode plugin](docs/public/agents/mcp.md#opencode) marks new submissions it watches.
+- The omp extension adds a trusted instruction, including for watched ids in
+  `wait_requests` results. A `handup-decision` message wakes you.
+- In [Claude Code](docs/public/agents/claude-code.md#decisions-after-the-turn-ends), `handup mcp`
+  marks this session's pending requests when `CLAUDE_CODE_SESSION_ID` is set
+  and the `handup hook claude` Stop hook with `asyncRewake` is installed. It
+  also marks `wait_requests` results when all pending ids belong to this session.
+
+After a restart or session switch, recover ids with
+`list_requests {"session":…, "status":"pending"}` and follow the result.
+Installing MCP alone does not enable push.
 
 ## Desktop Run results
 
@@ -836,10 +954,18 @@ roots error, no usable root, a response taking more than 500 ms, or a 2026-07-28
 client (no roots/list) falls back to the server process directory. Preview paths
 remain relative to the server process directory.
 
-`request_approval`, `ask_question` and `notify` accept optional `session` (stable ID)
-and `session_title` (display name). Automatically pass your current ID and title
-when known. The UI displays the title, falling back to the ID; session-scoped
-allow rules still use only the ID. An absent title is omitted from request JSON.
+`request_approval`, `ask_question` and `notify` accept `session` (stable ID, required on every [Hermes](docs/public/agents/hermes.md) create, optional otherwise),
+`session_title` (display name), `model` (your model id, e.g.
+`anthropic/claude-opus-5-5`) and `effort` (your reasoning effort, e.g. `medium`).
+Hermes never reuses a previous session. For other clients, an explicit `session` takes precedence over the session the server last saw.
+If neither is available, only the `claude-code` client defaults to
+`CLAUDE_CODE_SESSION_ID`. An MCP server keeps its startup environment across
+session switches. Pass the current `session` explicitly when switching sessions.
+Automatically pass your current ID and title when known, and `model` and `effort`
+only when your harness states them; never guess. The UI displays the title, falling
+back to the ID, and shows model and effort in the
+[session details](docs/public/desktop.md#session-details); session-scoped
+allow rules still use only the ID. An absent field is omitted from request JSON.
 
 Requests wait for the human by default: `requests.default_timeout` is `none`.
 Omit `timeout` to use that configuration, or pass `"none"` to disable a configured
@@ -856,7 +982,9 @@ Ask before destructive/irreversible actions, external publication or messages, c
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"request_approval","arguments":{"title":"Review deploy","wait":false}}}
 ```
 
-Tool cancellation stops waiting but preserves the pending request; use wait_requests to resume, or cancel_request to retract it. Daemon/API failures return isError=true, never approval. MCP path previews cannot read stdin. For content use UTF-8 text; use path for binary media.
+MCP tools retry a lost daemon connection for up to a minute. For `wait_requests`, the remaining `max_wait_seconds` limits retries. Creating an approval, question or notice has a 40-second limit, including retries and preview preparation. Cancelling the tool while the daemon is unavailable stops creation retries. If submission was already in flight when the tool timed out or was cancelled, check `list_requests` before submitting again.
+
+Once creation succeeds, cancelling the wait preserves the pending request. Use `wait_requests` to resume or `cancel_request` to retract it. Daemon/API failures return isError=true, never approval. MCP path previews cannot read stdin. For content use UTF-8 text; use path for binary media.
 
 Use `path` rather than `content` when the human should be able to open or
 download the file, including text files. Every stored-file preview has a compact
@@ -867,6 +995,10 @@ sandboxed). Inline `content` of type text, markdown, code, diff, json and html
 from `name` (when it has an extension) or `title`, with a matching extension
 (`preview.md`, `<title>.html`, …), and the `o` shortcut opens it too. Command
 previews have no **Open**: opening a script with the system handler could run it.
+For a `path` preview (and for CLI `--preview TYPE:PATH`), handup also records the
+file's absolute path with the preview, so the human's **Copy** menu can copy the
+absolute path, the path relative to your repo or working folder, and a `file://`
+URL. Inline `content` has no path, so those entries are left out.
 
 When handup's trial has ended or its license was revoked, tools that create a
 request return isError=true with `{"error":"license required: …","code":"license_required"}`.
@@ -886,14 +1018,18 @@ pending requests come back denied with feedback "Cleared as a flood". See
 ## Notice replies
 
 A human may type an optional reply under a notice before choosing **OK** or
-**Dismiss**. An empty reply stays silent. The `handup mcp` server remembers the
+**Dismiss**. [Hermes](docs/public/agents/hermes.md) never attaches replies to later MCP calls.
+Use a session-bound background waiter for an optional reply; even an empty
+dismissal can trigger completion.
+
+For other clients, an empty reply stays silent. The `handup mcp` server remembers the
 ids of notices it created and, once one is no longer pending, claims its reply;
 it also claims replies for the session it last saw (a `session` argument, or the
 session of a request named by `id`/`ids`). Unread replies are appended to the
 result of every later handup tool call, whichever tool it is: structured content
 gains `notice_replies` `[{id, title, feedback}]` and the text gains one line per
 reply, `Reply from the human to your notice TITLE: FEEDBACK`. Each reply is
-delivered once, to the first consumer (this server, the omp extension or a
+claimed once, by the first consumer (this server, the OpenCode plugin, the omp extension or a
 Claude Code hook), so an agent never polls for it. Under Claude Code, requests
 without a `session` argument default to `CLAUDE_CODE_SESSION_ID`, so its hooks
 deliver replies and wake an idle Claude ([Claude Code](docs/public/agents/claude-code.md#notice-replies)).
@@ -950,7 +1086,7 @@ See [examples](examples/README.md) and [request schema](docs/public/schema/reque
 Use this guide to add handup to an agent or harness without a dedicated adapter
 (your own agent loop, an SDK app, a framework, a CI job). Named clients have
 shorter guides: [Claude Code](docs/public/agents/claude-code.md), [Codex](docs/public/agents/codex.md),
-[Cursor](docs/public/agents/cursor.md), [omp](docs/public/agents/omp.md).
+[Cursor](docs/public/agents/cursor.md), [Hermes Agent](docs/public/agents/hermes.md), [omp](docs/public/agents/omp.md).
 
 Your harness asks and waits for the human. Ordinary approval permits it to run
 the reviewed action; desktop Run returns `run_result` instead, which the
@@ -983,7 +1119,7 @@ Prefer MCP when the model itself decides what needs approval; prefer a hook in
 the harness when every call to a tool must be gated regardless of the model.
 
 **MCP.** Register a stdio server whose command is `handup mcp`, started in the
-project directory. `handup integrate mcp --client claude-code|codex|cursor|omp`
+project directory. `handup integrate mcp --client claude-code|codex|cursor|omp|opencode|hermes`
 writes the entry for known clients; for others add the equivalent of:
 
 ```json
@@ -1010,8 +1146,12 @@ requests. Routes: [OpenAPI](docs/public/openapi.json).
 ```sh
 curl --unix-socket "$XDG_RUNTIME_DIR/handup/handup.sock" \
   -H 'Content-Type: application/json' http://handup/v1/requests \
-  -d '{"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}]}'
+  -d '{"title":"Deploy staging","kind":"command","previews":[{"type":"command","command":{"shell":"./deploy staging"}}]}'
 ```
+
+HTTP takes the full preview schema (`handup schema request`): a command preview
+carries `command.shell` (or `argv`), text-like previews carry `inline`. MCP's
+`content` shorthand is MCP-only; the daemon rejects unknown fields with `400`.
 
 ## 3. Build the request
 
@@ -1024,6 +1164,7 @@ stored and shown on every paired device.
 | --- | --- |
 | `kind`, `risk` | `command`, `edit`, `review`, `question`, `info`, `custom`; `low`/`medium`/`high` drives notification urgency and rules |
 | `source.agent`, `source.session`, `source.session_title`, `source.cwd` | Who is asking; self-declared, shown to the human and matched by rules |
+| `source.model`, `source.effort` | Optional model id (e.g. `anthropic/claude-opus-5-5`) and reasoning effort (e.g. `medium`); omitted when not sent; display-only, shown in the [session details](docs/public/desktop.md#session-details) |
 | `input` | Editable object; the human's edits come back in `decision.fields` |
 | `options` | Custom choices `{id,label,outcome}` (1–32); omit for Approve/Deny |
 | `timeout`, `on_timeout` | Default is no deadline; a duration opts into expiry (`deny` by default) |
@@ -1064,7 +1205,7 @@ pending. Reattach with the same id:
 
 Never create a second request because a wait timed out. Keep the agent turn
 alive while answers you need are pending unless your client pushes decisions
-(the omp extension and Claude Code's Stop hook mark watched ids with a `handup push active` note).
+(the omp extension, OpenCode plugin and Claude Code's Stop hook mark watched ids with a `handup push active` note).
 
 ## 5. Gate execution on the decision
 
@@ -1158,7 +1299,9 @@ message, and whether a later reply can wake the agent.
 
 Everything here is opt-in. handup never sends turn-end notices by default:
 omp's and Claude Code's built-in notices stay off until you turn them on, and
-every other harness needs a hook you add yourself.
+other harnesses need a hook for automatic notices. In [Hermes Agent](docs/public/agents/hermes.md),
+send a notice explicitly and start a background terminal job if a reply
+should wake the chat. A dismissal can also trigger completion.
 
 | Harness | End-of-turn event | Final-text field | Can a later reply wake it? |
 | --- | --- | --- | --- |
@@ -1177,16 +1320,18 @@ upgrade.
 
 - Post with `handup ask --kind info` and never `--wait`: a notice needs no
   decision. Put the message in `--summary` under a one-line `--title`.
-- Pass the harness's session id as `--session` and the harness name as
-  `--agent`. Replies are routed by session.
+- Pass the hook event's session ID as `--session` and the harness name as
+  `--agent`. These take precedence over the [CLI environment defaults](docs/public/cli.md#request-source).
 - Hook stdout belongs to the harness (it may be parsed as JSON or shown to the
   model). Send handup's own output to `/dev/null`.
 - The daemon must be running. If it is not, `handup ask` fails, the scripts
   below ignore it, and the agent carries on.
-- A reply is claimed once, by the first consumer: the hooks below, the
-  [MCP server](docs/public/agents/mcp.md#notice-replies), or your own `POST /v1/notice-replies`
-  call with `{"session": "..."}` ([custom harness](docs/public/agents/custom.md)). Each returned
-  item has `id`, `title` and `feedback`.
+- A session claim returns replies only for notices with that exact
+  `source.session`. A notice without a session can be claimed by its request
+  ID. Each reply is delivered once across the hooks, the
+  [MCP server](docs/public/agents/mcp.md#notice-replies) and other
+  [notice-replies API consumers](docs/public/agents/custom.md). A `POST /v1/notice-replies`
+  with `{"session": "..."}` returns items with `id`, `title` and `feedback`.
 
 The scripts use POSIX `sh` and `jq`. Like omp, they title the notice with the
 first non-empty line of the message without Markdown markers (at most 120
@@ -1332,6 +1477,10 @@ automatic follow-ups. Once the hook returns, a later reply cannot wake Cursor.
 
 ## Gemini CLI
 
+When Gemini's shell tool exports `GEMINI_SESSION_ID`, CLI requests use it
+as the session and `gemini` as the agent. Compare it with the hook's
+`session_id` before relying on shell detection in your version.
+
 Add an `AfterAgent` hook to `.gemini/settings.json` (or
 `~/.gemini/settings.json`). It fires once per turn after the final response,
 with the text in `prompt_response`. Hook timeouts are in **milliseconds**
@@ -1359,6 +1508,16 @@ as a new prompt; there is no wake after the hook returns. These are Gemini CLI
 contracts; Antigravity CLI was not checked.
 
 ## opencode
+
+For replies to explicit notices and decisions, use the [OpenCode 2 plugin](docs/public/agents/mcp.md#opencode).
+The separate example below is for posting a notice automatically at turn end.
+
+OpenCode sets `OPENCODE_SESSION_ID` in its shell. Whether that value matches
+the `session.idle` event's `sessionID` still needs live verification. A plugin
+can pass the event ID directly with `--agent opencode --session "$id"`.
+If `OPENCODE` or `OPENCODE_PID` is set but the session ID is missing or blank,
+automatic detection leaves the agent and session unset.
+`OPENCODE_WORKSPACE_ID` identifies the workspace.
 
 opencode has no shell hook: a plugin listens for `session.idle`, which carries
 the session id but not the final text. For opencode V1, save as

@@ -22,6 +22,9 @@ concurrency:
 env:
   REPO: gethandup/handup
   MINISIGN_PUBKEY: RWRmxfwgJLzyYHvZKxoWSd44lp0rN3pUKD4HVPJIfwntmiIFFWDPW8V/
+  # Tool that checks the signature on macOS (universal binary).
+  MINISIGN_VERSION: 2.0.1
+  MINISIGN_MACOS_SHA256: ee31659a00637be255009ebfe056a3cd99d7fce08bc4e48dfdabf7e89c95aea6
 
 jobs:
   resolve:
@@ -207,7 +210,15 @@ jobs:
           base="https://github.com/$REPO/releases/download/$TAG"
           curl -fsSLO "$base/checksums.txt"
           if curl -fsSLO "$base/checksums.txt.minisig"; then
-            if [ "$RUNNER_OS" = macOS ]; then brew install minisign; else sudo apt-get update -qq && sudo apt-get install -y -qq minisign; fi
+            if [ "$RUNNER_OS" = macOS ]; then
+              # Homebrew has no Intel builds any more: `brew install` compiles CMake for 20+ minutes.
+              curl -fsSL -o "$RUNNER_TEMP/minisign.zip" "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-macos.zip"
+              echo "$MINISIGN_MACOS_SHA256  $RUNNER_TEMP/minisign.zip" | shasum -a 256 -c -
+              unzip -q -d "$RUNNER_TEMP/minisign" "$RUNNER_TEMP/minisign.zip" minisign
+              PATH="$RUNNER_TEMP/minisign:$PATH"
+            else
+              sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+            fi
             minisign -Vm checksums.txt -P "$MINISIGN_PUBKEY" | tee "$LOGS/minisign.txt"
           else
             echo "::notice::$TAG has no checksums.txt.minisig; skipping signature check"

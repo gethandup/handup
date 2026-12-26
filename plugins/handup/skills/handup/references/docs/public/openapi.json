@@ -3648,7 +3648,7 @@
               "string",
               "null"
             ],
-            "description": "`optional` (default) or `required_on_deny`."
+            "description": "`optional` (default), `required_on_deny` or `disabled` (hide the feedback box)."
           },
           "fields": {
             "type": [

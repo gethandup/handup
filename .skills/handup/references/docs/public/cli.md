@@ -120,7 +120,9 @@ line per step:
 3. `handup skill install`: installs the generic skill and, when Claude Code or
    Codex is detected, their agent-specific copies. An existing skill directory
    that handup did not install is left alone and reported as skipped.
-4. Waits up to 5 seconds for the daemon to answer.
+4. Waits up to 5 seconds for the daemon to answer. If the service step failed
+   or there is no user service (Windows, or no systemd or launchd user
+   session), nothing is starting a daemon, so it checks only once.
 
 It is safe to run again: the service, connected agents and handup-owned skills
 are refreshed in place. `--dry-run` previews every step without writing files
@@ -353,9 +355,15 @@ handup ask --compare before.pdf after.pdf --wait --json
 side where space permits. `--pick-many` requires one or more. Supply 2–32
 distinct regular file paths (up to 512 bytes each; no stdin, directories
 or `TYPE:` prefixes).
-The title is optional. These shortcuts create a question without free text;
+The title is optional. These shortcuts require a file selection to answer;
 don't combine them with `--request`, `--command`, `--run-timeout` or `--option`.
 Extra `--preview` files are context, not choices.
+
+You can explain a pick or decline in **Feedback for the agent**. The comment
+comes back in `feedback`, separate from `selected`. Add `--no-feedback` to
+hide the box with `--pick`, `--pick-many` or `--compare` only. For JSON
+requests, set `input.feedback` to `"disabled"` instead. This hides the box
+in the app; it doesn't reject feedback submitted by other clients.
 
 On `status: answered`, `ask --wait --json` and `wait ID --json` return
 `selected` (e.g. `["b.png"]`) alongside `fields.answers.answer.selected`.
@@ -449,7 +457,11 @@ flag takes precedence over a value in `ask --request -` JSON, followed by
 the environment. A recognized agent name from `--agent` or JSON limits
 session lookup to that agent's variable. For example, `--agent omp` and
 `--agent omp-coding-agent` both use `PI_SESSION_ID` and preserve the supplied
-agent name. If the variable is missing or blank, the session stays unset.
+agent name. Names ignore case and treat spaces and underscores as hyphens, and
+`claude` means `claude-code`. If the variable is missing or blank, the session stays unset.
+Inside OpenCode, a Claude name such as `--agent "Claude Code"` uses the OpenCode
+session, unless a Claude Code shell is closer to the command. When process
+ancestry cannot tell (always on macOS and Windows), a set Claude Code ID wins.
 With only `--session` or a JSON session, the CLI fills the agent only when
 the detected session ID matches the supplied ID. For a custom agent name, supply
 the session with `--session` or `source.session` in the request JSON.

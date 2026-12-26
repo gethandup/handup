@@ -96,6 +96,15 @@ Decision JSON (MCP shape): `{id, status, option, feedback, content_hash}` plus `
 Email drafts use `{"type":"email","email":{…}}` previews plus `input` {to,cc,bcc,subject,body}; see [email drafts](email.md).
 Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}.
 
+## Question feedback
+
+By default, `ask_question` shows an optional feedback box, even for file
+picks and choices-only questions. Read top-level `feedback` on both Submit
+and Decline. A comment never replaces an answer. Set `"allow_feedback":false`
+to hide the box independently of `allow_free_text`. For structured questions
+sent via `request_approval`, set `input.feedback` to `"disabled"` instead.
+This controls the UI; other clients can still submit feedback.
+
 ## File questions
 
 Call `ask_question` with `{"question":"Which mix?","mode":"compare","files":["a.wav","b.wav"],"wait":false}`.

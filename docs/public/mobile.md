@@ -324,7 +324,7 @@ reconnecting; you can keep browsing and deciding), or **Offline · synced
 **Live**, spinning while syncing and briefly after a tap); tap the pill to sync
 now. The app also resyncs the moment it returns to the foreground, the network
 comes back, its event stream reconnects, or a push notification arrives, and
-while it is on screen it quietly refetches the queue on the **Settings → Sync**
+while it is on screen it quietly refetches pending requests on the **Settings → Sync**
 timer (default every 15 seconds). In the background it does not poll: configured
 [push notifications](#notifications) can wake it, and opening the app resyncs.
 The licensed gateway is live for license holders using verified official-app
@@ -350,8 +350,10 @@ you last opened is resolved elsewhere, the list moves on immediately and shows
 **All clear** after the last pending request.
 
 Once the inbox has loaded, losing the connection to your computer never hides
-it. The last queue is kept on the phone, so opening the app while offline still
-shows it, marked with when it last synced.
+it. When storage is available, the phone saves the last queue and shows it
+with its last sync time when you reopen the app offline. If browser storage
+is full, the app drops the cached queue first to make room for unsent decisions.
+If it still cannot save them, keep the app open until it reconnects.
 
 Approve, deny, and answers made while offline are queued in **Decisions waiting
 to send**, each marked *Sending when connected* with an **Undo** button. When
@@ -725,6 +727,21 @@ the page. Raw HTML is not rendered and remote images are blocked. Tapping a
 web or `mailto:` link in Markdown, a summary or a plain-text preview opens it
 in your browser or mail app, never inside handup; other links do nothing.
 Open and Download remain available if reading fails.
+
+For multiple attachments, tap **Detailed view** in the request header to
+inspect one file at a time. Tap **Show all files** to return to the overview.
+On narrow screens, the button shows only an icon.
+
+In the attachment overview and file choices, small text files (up to 64 KiB)
+show an excerpt. Tap **Raw** to switch between formatted Markdown and source,
+the chevron to hide or show text, or **Show more** to read the rest of that
+file. **Copy** copies the full source even when the text is hidden.
+
+Your phone remembers the view for each request and the **Raw** and collapse
+settings for each file card. Changes set defaults for future arrivals. Multi-file
+requests already in the inbox keep the defaults they received on arrival, even
+if unopened. All pending requests keep their settings in memory. Your phone
+saves up to 256 sets of request preferences locally across restarts.
 
 These native file actions support Android; iOS attachment delivery is not
 implemented. Browser downloads continue to use the browser's own file handling.

@@ -960,6 +960,15 @@ Decision JSON (MCP shape): `{id, status, option, feedback, content_hash}` plus `
 Email drafts use `{"type":"email","email":{…}}` previews plus `input` {to,cc,bcc,subject,body}; see [email drafts](docs/public/agents/email.md).
 Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}.
 
+## Question feedback
+
+By default, `ask_question` shows an optional feedback box, even for file
+picks and choices-only questions. Read top-level `feedback` on both Submit
+and Decline. A comment never replaces an answer. Set `"allow_feedback":false`
+to hide the box independently of `allow_free_text`. For structured questions
+sent via `request_approval`, set `input.feedback` to `"disabled"` instead.
+This controls the UI; other clients can still submit feedback.
+
 ## File questions
 
 Call `ask_question` with `{"question":"Which mix?","mode":"compare","files":["a.wav","b.wav"],"wait":false}`.
@@ -1533,7 +1542,9 @@ line per step:
 3. `handup skill install`: installs the generic skill and, when Claude Code or
    Codex is detected, their agent-specific copies. An existing skill directory
    that handup did not install is left alone and reported as skipped.
-4. Waits up to 5 seconds for the daemon to answer.
+4. Waits up to 5 seconds for the daemon to answer. If the service step failed
+   or there is no user service (Windows, or no systemd or launchd user
+   session), nothing is starting a daemon, so it checks only once.
 
 It is safe to run again: the service, connected agents and handup-owned skills
 are refreshed in place. `--dry-run` previews every step without writing files
@@ -1766,9 +1777,15 @@ handup ask --compare before.pdf after.pdf --wait --json
 side where space permits. `--pick-many` requires one or more. Supply 2–32
 distinct regular file paths (up to 512 bytes each; no stdin, directories
 or `TYPE:` prefixes).
-The title is optional. These shortcuts create a question without free text;
+The title is optional. These shortcuts require a file selection to answer;
 don't combine them with `--request`, `--command`, `--run-timeout` or `--option`.
 Extra `--preview` files are context, not choices.
+
+You can explain a pick or decline in **Feedback for the agent**. The comment
+comes back in `feedback`, separate from `selected`. Add `--no-feedback` to
+hide the box with `--pick`, `--pick-many` or `--compare` only. For JSON
+requests, set `input.feedback` to `"disabled"` instead. This hides the box
+in the app; it doesn't reject feedback submitted by other clients.
 
 On `status: answered`, `ask --wait --json` and `wait ID --json` return
 `selected` (e.g. `["b.png"]`) alongside `fields.answers.answer.selected`.
@@ -1862,7 +1879,11 @@ flag takes precedence over a value in `ask --request -` JSON, followed by
 the environment. A recognized agent name from `--agent` or JSON limits
 session lookup to that agent's variable. For example, `--agent omp` and
 `--agent omp-coding-agent` both use `PI_SESSION_ID` and preserve the supplied
-agent name. If the variable is missing or blank, the session stays unset.
+agent name. Names ignore case and treat spaces and underscores as hyphens, and
+`claude` means `claude-code`. If the variable is missing or blank, the session stays unset.
+Inside OpenCode, a Claude name such as `--agent "Claude Code"` uses the OpenCode
+session, unless a Claude Code shell is closer to the command. When process
+ancestry cannot tell (always on macOS and Windows), a set Claude Code ID wins.
 With only `--session` or a JSON session, the CLI fills the agent only when
 the detected session ID matches the supplied ID. For a custom agent name, supply
 the session with `--session` or `source.session` in the request JSON.
@@ -2865,7 +2886,8 @@ Field properties:
 
 `feedback: "required_on_deny"` makes a reason mandatory when the human
 denies, so the agent always learns why (`handup deny ID` without `-m` is
-rejected).
+rejected). The default is `"optional"`. Set `input.feedback` to `"disabled"`
+to hide the feedback box in the app. Other clients can still send feedback.
 
 ## Reading the decision
 
@@ -3206,7 +3228,8 @@ the monitor's work area (menu bar, dock and panels excluded), centered. Closing 
 it to the tray, and the tray icon shows the pending count. If the app binary
 was replaced since the running instance started (an upgrade), re-opening it
 from the launcher, `handup ui`, or the tray menu starts the new version and
-exits the old one.
+exits the old one. While a command is running, it shows the old window instead;
+open it again after the run ends.
 
 ## Inbox filters
 
@@ -3414,10 +3437,14 @@ type in a field, except `Esc` (leaves it) and `Ctrl+Enter` (`⌘+Enter` on macOS
 
 In the inbox's **Feedback for the agent** or **Reply to the agent** box,
 `Ctrl+Enter` (`⌘+Enter` on macOS) sends the primary decision with your text:
-**Approve** on an approval request, **OK** on a notice. Plain Enter inserts a
-newline. At medium and wider widths, the label shows the focus key (default
-`F`) and `Ctrl+Enter approves` or `Ctrl+Enter sends` (`⌘+Enter` on macOS);
-the shortcut still works when the hint is hidden on a narrow screen.
+**Approve** on an approval request, **Submit** on a question, **OK** on a
+notice. Plain Enter inserts a newline. At medium and wider widths, the label
+shows the send shortcut and, when it focuses this box, the focus key (default
+`F`). The shortcuts also work on narrow screens.
+
+Questions show **Feedback for the agent** by default. Use it to explain your
+answer or why you declined. A comment doesn't count as an answer. If you can
+type an answer, `F` focuses that answer box instead of feedback.
 
 The table below shows the defaults. To change a shortcut, open **Settings →
 Keyboard shortcuts**, select its key button and press the new key. `Esc` cancels
@@ -3520,7 +3547,8 @@ window, approve button side, **Swipe cards** on narrow screens (on by default),
 and the desktop-only **Focus on new requests** switch and **Show output after Run**.
 **Sync** holds **Resync while open** (Off, 10s, 15s, 30s, 1m, 5m; default
 15s): while the window is visible and the daemon is reachable, the inbox
-quietly refetches its queue on that timer in case a live update was missed.
+quietly refetches its pending requests on that timer in case a live update was
+missed. The Auto-handled view refreshes from live updates and on non-timer syncs.
 **Storage** belongs to the computer's daemon, not the device.
 **About** lists the app version, commit, build date, platform, the daemon's
 version and commit (or **unreachable**), and the license state; **Copy** puts
@@ -3916,18 +3944,32 @@ windowrule = float, title:^(handup: next request)$
 ## Previews
 
 Multiple attachments made up entirely of images, audio, video, PDFs, generic
-files or text, Markdown, JSON and code files with paths open in an overview.
+files or text, Markdown, JSON and code files with paths open in an overview by default.
 Images form a gallery; audio clips have inline
-players. Starting a clip pauses the previous one. Use **Detailed view** for
-the regular preview controls and **Show all files** to return. Browsing
-attachments doesn't answer a question.
+players. Starting a clip pauses the previous one. In the request header, choose
+**Detailed view** for the regular preview controls or **Show all files** to
+return. In a narrow pane, the button shows only an icon. Browsing attachments
+doesn't answer a question.
+
+In the overview and in file choices, text files up to 64 KiB show a short
+excerpt. Markdown appears formatted alongside other files. Toggle **Raw** to
+see the source. **Copy** copies the full source, even when the excerpt is
+collapsed. Use the chevron to hide or reveal the text, or **Show more** to
+read the rest of that file.
+
+Each multi-file request takes this device's current view, **Raw** and collapse
+defaults when it arrives in the inbox, even if you haven't opened it. Changing
+the view affects that request; changing **Raw** or collapsing text affects only
+that file card. Each change also sets the default for later arrivals. The app
+keeps all pending requests' settings in memory and saves view preferences
+for up to 256 requests locally across restarts.
 
 ### File choices
 
 On a [file question](docs/public/cli.md#file-questions), click the thumbnail or label to
 select a choice, including all files grouped under that label. **Expand**
 opens one file without selecting it. Compare shows alternatives side by side
-where space permits. **Submit** sends your selection.
+where space permits. **Submit** sends your selection and any feedback together.
 
 With a choice focused:
 
@@ -5584,7 +5626,7 @@ reconnecting; you can keep browsing and deciding), or **Offline · synced
 **Live**, spinning while syncing and briefly after a tap); tap the pill to sync
 now. The app also resyncs the moment it returns to the foreground, the network
 comes back, its event stream reconnects, or a push notification arrives, and
-while it is on screen it quietly refetches the queue on the **Settings → Sync**
+while it is on screen it quietly refetches pending requests on the **Settings → Sync**
 timer (default every 15 seconds). In the background it does not poll: configured
 [push notifications](docs/public/mobile.md#notifications) can wake it, and opening the app resyncs.
 The licensed gateway is live for license holders using verified official-app
@@ -5610,8 +5652,10 @@ you last opened is resolved elsewhere, the list moves on immediately and shows
 **All clear** after the last pending request.
 
 Once the inbox has loaded, losing the connection to your computer never hides
-it. The last queue is kept on the phone, so opening the app while offline still
-shows it, marked with when it last synced.
+it. When storage is available, the phone saves the last queue and shows it
+with its last sync time when you reopen the app offline. If browser storage
+is full, the app drops the cached queue first to make room for unsent decisions.
+If it still cannot save them, keep the app open until it reconnects.
 
 Approve, deny, and answers made while offline are queued in **Decisions waiting
 to send**, each marked *Sending when connected* with an **Undo** button. When
@@ -5985,6 +6029,21 @@ the page. Raw HTML is not rendered and remote images are blocked. Tapping a
 web or `mailto:` link in Markdown, a summary or a plain-text preview opens it
 in your browser or mail app, never inside handup; other links do nothing.
 Open and Download remain available if reading fails.
+
+For multiple attachments, tap **Detailed view** in the request header to
+inspect one file at a time. Tap **Show all files** to return to the overview.
+On narrow screens, the button shows only an icon.
+
+In the attachment overview and file choices, small text files (up to 64 KiB)
+show an excerpt. Tap **Raw** to switch between formatted Markdown and source,
+the chevron to hide or show text, or **Show more** to read the rest of that
+file. **Copy** copies the full source even when the text is hidden.
+
+Your phone remembers the view for each request and the **Raw** and collapse
+settings for each file card. Changes set defaults for future arrivals. Multi-file
+requests already in the inbox keep the defaults they received on arrival, even
+if unopened. All pending requests keep their settings in memory. Your phone
+saves up to 256 sets of request preferences locally across restarts.
 
 These native file actions support Android; iOS attachment delivery is not
 implemented. Browser downloads continue to use the browser's own file handling.
@@ -6610,7 +6669,9 @@ on the phone. The code expires after 2 minutes and works once.
 
 Paired relay devices show up in `handup devices list`. Revoke one with
 `handup devices revoke <id>`. Revocation deletes the device's channel on the
-relay, ends its sessions, and makes its token useless.
+relay, ends its sessions, and makes its token useless. If the relay cannot be
+reached then, the daemon keeps retrying the channel deletion until it can
+(unless you change `remote.relay.url` to another relay).
 
 ## What the relay can and cannot see
 
@@ -7012,7 +7073,7 @@ report. **Decisions** contains the undo window,
 approve button side, and **Swipe cards** on narrow screens; window focus and
 **Show output after Run** are desktop-app-only. **Sync** holds **Resync while
 open** (Off, 10s, 15s, 30s, 1m, 5m; default 15s, saved per browser): while the
-tab is visible the inbox quietly refetches its queue on that timer; it also
+tab is visible the inbox quietly refetches only pending requests on that timer; it also
 resyncs when the tab regains focus or the network comes back. **Storage** shows the computer's
 disk use and retention; a `decide` pairing can also clean up and change
 retention, a `view` pairing points to the desktop app or `handup storage clean`. **Test** offers **Send test request** and **Send test question**
@@ -7534,7 +7595,7 @@ rules:
 
 Older versions kept rules in a separate `rules.yaml` beside the config. On start, if that file exists and the config has no `rules:` key, the daemon moves its rules into `rules:` and renames the old file to `rules.yaml.migrated` (logged). If the config already has `rules:` (even `[]`), the legacy file is not read and is ignored with a warning.
 
-Rules are evaluated top to bottom; the **first matching rule wins**, including `ask`. All fields in a matcher must match. Supported fields are `agent`, `kind`, `command` (Rust regex), `cwd` and `repo` (globs, with `~` expanded using the daemon's HOME), `tool`, `risk`, and `session`. Missing source fields do not match. `command` comes from command previews (shell or joined argv, outer whitespace trimmed); `tool` comes from the request's optional `tool` field, or `input.tool`/`input.tool_name`. Actions are `approve`, `deny`, `ask`, and `dismiss`. Optional `risk` overrides request risk; optional `feedback` is valid only for deny. `ask` leaves the request pending and only adjusts risk.
+Rules are evaluated top to bottom; the **first matching rule wins**, including `ask`. All fields in a matcher must match. Supported fields are `agent`, `kind`, `command` (Rust regex), `cwd` and `repo` (globs, with `~` expanded using the daemon's HOME), `tool`, `risk`, and `session`. Missing source fields do not match. `command` comes from command previews (shell or joined argv, outer whitespace trimmed). When a request shows several commands, an `approve` rule matches only if all of them match; `ask`, `deny`, and `dismiss` rules match if any one does. `tool` comes from the request's optional `tool` field, or `input.tool`/`input.tool_name`. Actions are `approve`, `deny`, `ask`, and `dismiss`. Optional `risk` overrides request risk; optional `feedback` is valid only for deny. `ask` leaves the request pending and only adjusts risk.
 
 An `approve` or `deny` rule never answers a request that only a person can answer unless its matcher names the request's `kind`: questions (`kind: question`), forms (`input.fields`), free-text answers (`input.allow_free_text`), a feedback policy (`input.feedback: required_on_deny`), and requests with several (or no) approve options. Such requests skip the rule and continue to the next one, so a broad rule such as `match: {agent: omp}` (or a project or session scoped allow) still asks you a question the agent sent. To auto-answer some of them on purpose, name the kind and narrow it further, for example by risk or by a `tool` tag the sender sets: `match: {agent: my-bot, kind: question, risk: low}` can pick the first approve option of that bot's low-risk questions when the option alone answers the question. An `ask` rule still matches them, so it can raise their risk.
 
@@ -7587,7 +7648,7 @@ YOLO approvals take the normal decision path with `decided_by: yolo` in the deci
 
 A broken hook or a runaway agent can send hundreds of requests or notices in a few minutes. handup groups them by **source**: the request's agent plus its session (`source.agent`, `source.session`). A request without an agent counts as agent `unknown`; requests without a session form their own group for that agent. Four tools help, from gentlest to strongest.
 
-**Fewer pings.** Each source may raise `notifications.burst.max` notifications (default `20`) per `notifications.burst.window` (default `1m`). This counts new-request, reminder and expiry notifications on every backend (desktop, ntfy, fcm, push). Past the limit the rest are skipped, and when the window ends handup sends one summary instead, reading like `5 more from my-hook: <latest title>`. Quiet hours and mutes still apply to the summary. A skipped reminder or expiry notification also skips its `request.reminder` or `request.expiring` [hook event](docs/public/integrations/hooks.md). `notifications.burst.max: 0` turns this off. The requests themselves are not affected: they all stay in the inbox.
+**Fewer pings.** Each source may raise `notifications.burst.max` notifications (default `20`) per `notifications.burst.window` (default `1m`). This counts new-request, reminder and expiry notifications on every backend (desktop, ntfy, fcm, push). Past the limit the rest are skipped, and when the window ends handup sends one summary of the skipped ones whose requests are still pending (none if all are resolved), reading like `5 more from my-hook: <latest title>`. Quiet hours and mutes still apply to the summary. A skipped reminder or expiry notification also skips its `request.reminder` or `request.expiring` [hook event](docs/public/integrations/hooks.md). `notifications.burst.max: 0` turns this off. The requests themselves are not affected: they all stay in the inbox.
 
 **See the flood.** A source that creates `requests.flood_threshold` requests (default `40`; `0` turns it off) within one minute is listed as flooding. Every created request counts, including ones a rule or YOLO decided on arrival; a [dedupe](docs/public/cli.md#timeouts-dedupe-and-durability) hit that returns an existing request does not. A source stays listed until five minutes pass with no new request from it, or until you clear it. The inbox shows a banner per flooding source at the top of the list: "*agent* · *session* sent *N* requests in the last minute", with **Mute 1h**, **Dismiss all (N pending)** (asks to confirm first) and **×** to hide it until the page reloads. A muted source shows **Muted until hh:mm** (or **Muted** with no end) and **Unmute** instead of **Mute 1h**. With several paired computers, each banner names its computer. View-only devices see the banner without the buttons. From a terminal:
 
@@ -7598,7 +7659,7 @@ handup flood clear --agent my-hook --session abc123
 
 For each flooding source, `handup flood` prints how many requests it sent in the last minute and how many are pending, then a ready-to-run `handup mute …` line, a `handup flood clear …` line, and a `rules:` snippet you can paste into your config: an `action: deny` rule for that agent and session and an `action: dismiss` rule for its notices.
 
-**Clear it.** `handup flood clear --agent A [--session S]` (or **Dismiss all** in the banner) acts on every pending request from exactly that source; without `--session` it covers only that agent's requests that have no session. Info notices are dismissed, and other requests are denied with the feedback "Cleared as a flood". A request with no deny-outcome option stays pending. The decisions are recorded as yours (`local-human`, or `device:<id>` from a paired device) and the source leaves the flood list; it prints `Dismissed N notices; denied M requests` (`--json`: `{"dismissed": N, "denied": M}`).
+**Clear it.** `handup flood clear --agent A [--session S]` (or **Dismiss all** in the banner) acts on every pending request from exactly that source; without `--session` it covers only that agent's requests that have no session. Info notices are dismissed, and other requests are denied with the feedback "Cleared as a flood". A request with no deny-outcome option stays pending, and so does one the desktop app is running. The decisions are recorded as yours (`local-human`, or `device:<id>` from a paired device) and the source leaves the flood list; it prints `Dismissed N notices; denied M requests` (`--json`: `{"dismissed": N, "denied": M}`).
 
 **Mute it.** A mute silences a source without deciding anything:
 
@@ -7609,7 +7670,7 @@ handup mute                                # list active mutes; --json for the r
 handup unmute <id>                         # or --all
 ```
 
-A mute needs `--agent`, `--session`, or both; every field it names must match, so `--session ID` alone mutes that session for any agent. `--for` takes a duration (up to one year); without it the mute lasts until removed. Requests from a muted source are created and wait in the inbox as usual, but send no notifications of any kind: no new-request, reminder, expiry or burst-summary notification, and no message clearing a phone notification once the request is decided. They also do not emit `request.reminder` or `request.expiring` [hook events](docs/public/integrations/hooks.md). With `--dismiss-notices`, the source's info notices are dismissed on arrival with `decided_by: mute`, unless a rule matched them first. A mute never approves or denies anything else. Mutes are runtime only, like YOLO mode: a daemon restart removes them all.
+A mute needs `--agent`, `--session`, or both; every field it names must match, so `--session ID` alone mutes that session for any agent. `--for` takes a duration (up to one year); without it the mute lasts until removed. Requests from a muted source are created and wait in the inbox as usual, but send no notifications: no new-request, reminder, expiry or burst-summary notification, and no message clearing a phone notification once the request is decided. The exception is a request announced before the mute started: its phone notification is still cleared. Muted requests also do not emit `request.reminder` or `request.expiring` [hook events](docs/public/integrations/hooks.md). With `--dismiss-notices`, the source's info notices are dismissed on arrival with `decided_by: mute`, unless a rule matched them first. A mute never approves or denies anything else. Mutes are runtime only, like YOLO mode: a daemon restart removes them all.
 
 **Cap it.** As a last resort, a source that already created `requests.max_per_minute` requests (default `120`; `0` turns it off) in the last minute gets new requests refused until its count drops. Refused requests are not stored. The daemon answers HTTP 429:
 
@@ -7730,8 +7791,15 @@ always cycle preview tabs. The built-in keys work in Inbox and read-only
 History, without taking brackets typed in fields; the buttons work on touch
 screens too. See [desktop keys](docs/public/desktop.md#keys).
 
+For multiple attachments, switch between **Detailed view** and **Show all files**
+in the request header (icon only in narrow panes). The browser remembers the
+view per request and **Raw** and collapse settings per file card. Each multi-file
+request takes the current defaults when it arrives. Later changes won't affect
+requests already in the inbox, even unopened ones. The browser saves view
+preferences for up to 256 requests across reloads.
+
 Every file preview has **Open**, **Download** and **Copy** (see
-[desktop previews](docs/public/desktop.md#keys)). In a browser, **Open** shows
+[desktop previews](docs/public/desktop.md#previews)). In a browser, **Open** shows
 images, audio, video, PDF and plain text in a new tab; HTML and other types the
 daemon serves as an attachment are downloaded instead, so agent HTML never runs
 as the inbox page (it still renders in the sandboxed preview frame). Inline text,

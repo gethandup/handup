@@ -70,8 +70,15 @@ always cycle preview tabs. The built-in keys work in Inbox and read-only
 History, without taking brackets typed in fields; the buttons work on touch
 screens too. See [desktop keys](desktop.md#keys).
 
+For multiple attachments, switch between **Detailed view** and **Show all files**
+in the request header (icon only in narrow panes). The browser remembers the
+view per request and **Raw** and collapse settings per file card. Each multi-file
+request takes the current defaults when it arrives. Later changes won't affect
+requests already in the inbox, even unopened ones. The browser saves view
+preferences for up to 256 requests across reloads.
+
 Every file preview has **Open**, **Download** and **Copy** (see
-[desktop previews](desktop.md#keys)). In a browser, **Open** shows
+[desktop previews](desktop.md#previews)). In a browser, **Open** shows
 images, audio, video, PDF and plain text in a new tab; HTML and other types the
 daemon serves as an attachment are downloaded instead, so agent HTML never runs
 as the inbox page (it still renders in the sandboxed preview frame). Inline text,

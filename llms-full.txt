@@ -119,13 +119,20 @@ History but leave typed brackets alone in fields. They are built in, not
 remappable. See [select/delete](docs/public/desktop.md#select-and-delete-requests)
 and [keys](docs/public/desktop.md#keys).
 
+For multiple attachments, the request header toggles **Detailed view** and
+**Show all files** (icon only in narrow panes). Each inbox captures local
+defaults on arrival, even for unopened requests. View changes apply per request,
+**Raw** and collapse changes per file card, and both set defaults for later
+arrivals. Each device saves [view preferences](docs/public/desktop.md#previews)
+for up to 256 requests.
+
 ## Settings, test requests and read aloud
 
 The desktop/web header button and dialog are **Settings**. Desktop, mobile and
 web use collapsible **Appearance** (theme, palette, layout, density),
 **Decisions** (undo window, approve button side, swipe cards on narrow screens,
 desktop-only focus on new requests and show output after Run), **Sync**
-(**Resync while open**: Off/10s/15s/30s/1m/5m, default 15s; refetches the queue
+(**Resync while open**: Off/10s/15s/30s/1m/5m, default 15s; refetches only pending requests
 while the page is visible, never in the background), **Read aloud**, **Dictation**, **Storage**, **License** (trial days left, activate or import a license, Buy), **Test**, **Keyboard shortcuts**,
 **Help & feedback** (**Report a bug**/**Request a feature** open the prefilled
 support page; the desktop app's bug report attaches redacted diagnostics, unticked), **Updates** (desktop and Android apps only: **Update automatically**, **Check now**, last result and failure details; see [Downloads](docs/public/downloads.md#updates)), and **About** (app version, commit, build date, platform, daemon
@@ -290,7 +297,7 @@ See [request source](docs/public/cli.md#request-source).
 | `schema` | `handup schema request`, `decision`, `event`, or `openapi` |
 | `serve` | `handup serve --foreground` starts daemon |
 | `service` | `handup service install`, `uninstall`, or `status` (`--dry-run`) |
-| `setup` | `handup setup [--dry-run]` first run: installs and starts the user service (skipped without a systemd/launchd user session), runs `integrate all`, installs the generic skill plus Claude/Codex skills when detected (skips a non-handup skill directory), then waits up to 5s for the daemon. Safe to rerun; `--dry-run` writes nothing and starts nothing. Exit 4 if any step failed |
+| `setup` | `handup setup [--dry-run]` first run: installs and starts the user service (skipped without a systemd/launchd user session), runs `integrate all`, installs the generic skill plus Claude/Codex skills when detected (skips a non-handup skill directory), then waits up to 5s for the daemon (checks only once if the service step failed or there is no user service). Safe to rerun; `--dry-run` writes nothing and starts nothing. Exit 4 if any step failed |
 | `demo` | `handup demo --json` seeds preview examples |
 | `doctor` | `handup doctor --json` diagnoses the local environment; `remote` checks Tailscale and whether the tailnet port answers, warning with a fix; with mode off and Tailscale connected, it suggests `handup remote tailscale`; in tunnel mode it always warns with the internet-exposure notice, and in quick-tunnel mode `cloudflared` (FAIL with install instructions if not found) and `tunnel` (WARN until the daemon publishes the URL) rows are added; in automatic direct mode (`handup remote direct`) `remote` warns and a `direct` row shows router/certificate status (OK when ready). `push` (route, license, verified/unverified phones, gateway reachable), `push-last` (last delivery result and age) and `relay` rows only warn |
 | `ui` | Human: `handup ui --next` opens or focuses the desktop app |
@@ -474,6 +481,8 @@ Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save th
 Requests wait for the human by default (`requests.default_timeout: none`); an explicit timeout opts into expiry and `on_timeout` (default deny) applies only then. A client tool timeout does not approve or expire anything.
 `ask_question`: {"question":"Which region?","choices":["eu","us"]}; only `question` is required, and `allow_free_text` defaults to true (pass false for a choices-only question). It creates a `kind: question` request with one question (id `answer`) and Submit/Decline options. Submit returns `status: answered` and `answers.answer` = `{"selected":["eu"],"text":"…"}` (`text` only when typed). Decline returns `status: denied` with optional feedback and no answers. It accepts `wait`, `session`, `session_title`, `model` and `effort` like `request_approval`. A single choice is rejected even with free text; choice labels must be distinct after trimming. Offer at least two choices, free text with no choices, or both. For status or results use `notify`; for permission use `request_approval`. These guards apply only to MCP `ask_question`, not approval question forms or omp's native question bridge.
 `notify`: {"title":"Staging deploy finished","summary":"All checks passed."}; `title` is required, plus optional summary, previews, session, session_title, model, effort, timeout, dedupe_key. Put the message text in summary, shown under the one-line title; there is no body or message field, and a notice without summary or previews shows only its title. For status updates, finished results and heads-ups that need no reply. It creates a `kind: info` notice with OK (`ok`) and Dismiss (`dismiss`) options and `on_timeout: expire`, and returns `{id, status, message}` at once. Never block the turn on a notice or poll it; either choice records `status: dismissed`. YOLO never decides notices; a human's `dismiss` rule or mute may dismiss one on arrival. The human may add an optional reply: outside Hermes, the MCP server appends unread replies to every later handup tool result (`notice_replies` [{id,title,feedback}] plus a line `Reply from the human to your notice TITLE: FEEDBACK`), the omp extension and OpenCode plugin can push them live, and Claude Code prompt/stop hooks deliver them for the exact Claude `session_id`. Each reply is delivered once (`POST /v1/notice-replies`); treat it as new instructions from the human.
+Question feedback: Read top-level `feedback` on Submit and Decline, including file picks. Comments never replace answers. To hide the optional box use MCP `ask_question` with `"allow_feedback":false` (independent of `allow_free_text`), CLI `ask --no-feedback` with a file picker only, or `input.feedback: "disabled"` in structured requests. This UI policy does not reject feedback from other clients.
+
 File questions: `handup ask --compare a.png b.png --wait --json` or MCP `ask_question` `{"question":"Which cover?","mode":"compare","files":["a.png","b.png"]}`. `pick` and `compare` choose one, `pick-many` one or more (CLI: `--pick`, `--compare`, `--pick-many`). Use 2–32 distinct regular file paths, no stdin, choices or free text. MCP paths resolve from the server cwd. On `answered`, `selected` lists the supplied paths. To attach without asking for a selection, `ask` and `notify` accept `--preview a.png b.wav` with automatic type detection.
 
 Structured questions (`handup ask --request -`): `kind: "question"`, `input.questions` = 1–10 of {id, question, header?, multi?, compare?, recommended? (option index), allow_free_text?, options?: [{label, description?, preview? (markdown), files? (zero-based preview indices)}] (may be omitted for a free-text-only question)}, plus options with one `approve` (Submit) and one `deny` (Decline). Submit returns `decision.fields.answers` = {QID: {selected: [labels], text?}}; every question is answered, single-choice questions select at most one label, and `text` appears only where free text is allowed. [Grouped choices](docs/public/cli.md#file-questions) return labels, not paths. `compare` needs at least two file-backed options and excludes `multi`.
@@ -872,6 +881,15 @@ MCP tools: `request_approval`, `ask_question`, `notify`, `check_request`, `wait_
 Decision JSON (MCP shape): `{id, status, option, feedback, content_hash}` plus `fields` (approvals; edited input) or `answers` (questions: `answers.answer` = `{"selected":["eu"],"text":"…"}`, `text` only when typed). It omits `expires_at` and other request fields; use `handup status ID --json` for the full request. Denials and declines return `status: denied` with optional feedback, isError=false. Blocking calls (`wait` true) stop after 300s and return `status: pending` with the id: pending is neither approval nor an answer. With wait=false save the id and follow the pending result's message to receive the decision; the same id recovers the decision after an MCP reconnect, so never create a duplicate request when a client stops waiting.
 Email drafts use `{"type":"email","email":{…}}` previews plus `input` {to,cc,bcc,subject,body}; see [email drafts](docs/public/agents/email.md).
 Example: {"title":"Deploy staging","kind":"command","previews":[{"type":"command","content":"./deploy staging"}],"wait":false}.
+
+## Question feedback
+
+By default, `ask_question` shows an optional feedback box, even for file
+picks and choices-only questions. Read top-level `feedback` on both Submit
+and Decline. A comment never replaces an answer. Set `"allow_feedback":false`
+to hide the box independently of `allow_free_text`. For structured questions
+sent via `request_approval`, set `input.feedback` to `"disabled"` instead.
+This controls the UI; other clients can still submit feedback.
 
 ## File questions
 

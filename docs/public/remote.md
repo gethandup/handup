@@ -307,7 +307,7 @@ report. **Decisions** contains the undo window,
 approve button side, and **Swipe cards** on narrow screens; window focus and
 **Show output after Run** are desktop-app-only. **Sync** holds **Resync while
 open** (Off, 10s, 15s, 30s, 1m, 5m; default 15s, saved per browser): while the
-tab is visible the inbox quietly refetches its queue on that timer; it also
+tab is visible the inbox quietly refetches only pending requests on that timer; it also
 resyncs when the tab regains focus or the network comes back. **Storage** shows the computer's
 disk use and retention; a `decide` pairing can also clean up and change
 retention, a `view` pairing points to the desktop app or `handup storage clean`. **Test** offers **Send test request** and **Send test question**

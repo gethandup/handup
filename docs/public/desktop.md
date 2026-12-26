@@ -40,7 +40,8 @@ the monitor's work area (menu bar, dock and panels excluded), centered. Closing 
 it to the tray, and the tray icon shows the pending count. If the app binary
 was replaced since the running instance started (an upgrade), re-opening it
 from the launcher, `handup ui`, or the tray menu starts the new version and
-exits the old one.
+exits the old one. While a command is running, it shows the old window instead;
+open it again after the run ends.
 
 ## Inbox filters
 
@@ -248,10 +249,14 @@ type in a field, except `Esc` (leaves it) and `Ctrl+Enter` (`⌘+Enter` on macOS
 
 In the inbox's **Feedback for the agent** or **Reply to the agent** box,
 `Ctrl+Enter` (`⌘+Enter` on macOS) sends the primary decision with your text:
-**Approve** on an approval request, **OK** on a notice. Plain Enter inserts a
-newline. At medium and wider widths, the label shows the focus key (default
-`F`) and `Ctrl+Enter approves` or `Ctrl+Enter sends` (`⌘+Enter` on macOS);
-the shortcut still works when the hint is hidden on a narrow screen.
+**Approve** on an approval request, **Submit** on a question, **OK** on a
+notice. Plain Enter inserts a newline. At medium and wider widths, the label
+shows the send shortcut and, when it focuses this box, the focus key (default
+`F`). The shortcuts also work on narrow screens.
+
+Questions show **Feedback for the agent** by default. Use it to explain your
+answer or why you declined. A comment doesn't count as an answer. If you can
+type an answer, `F` focuses that answer box instead of feedback.
 
 The table below shows the defaults. To change a shortcut, open **Settings →
 Keyboard shortcuts**, select its key button and press the new key. `Esc` cancels
@@ -354,7 +359,8 @@ window, approve button side, **Swipe cards** on narrow screens (on by default),
 and the desktop-only **Focus on new requests** switch and **Show output after Run**.
 **Sync** holds **Resync while open** (Off, 10s, 15s, 30s, 1m, 5m; default
 15s): while the window is visible and the daemon is reachable, the inbox
-quietly refetches its queue on that timer in case a live update was missed.
+quietly refetches its pending requests on that timer in case a live update was
+missed. The Auto-handled view refreshes from live updates and on non-timer syncs.
 **Storage** belongs to the computer's daemon, not the device.
 **About** lists the app version, commit, build date, platform, the daemon's
 version and commit (or **unreachable**), and the license state; **Copy** puts
@@ -750,18 +756,32 @@ windowrule = float, title:^(handup: next request)$
 ## Previews
 
 Multiple attachments made up entirely of images, audio, video, PDFs, generic
-files or text, Markdown, JSON and code files with paths open in an overview.
+files or text, Markdown, JSON and code files with paths open in an overview by default.
 Images form a gallery; audio clips have inline
-players. Starting a clip pauses the previous one. Use **Detailed view** for
-the regular preview controls and **Show all files** to return. Browsing
-attachments doesn't answer a question.
+players. Starting a clip pauses the previous one. In the request header, choose
+**Detailed view** for the regular preview controls or **Show all files** to
+return. In a narrow pane, the button shows only an icon. Browsing attachments
+doesn't answer a question.
+
+In the overview and in file choices, text files up to 64 KiB show a short
+excerpt. Markdown appears formatted alongside other files. Toggle **Raw** to
+see the source. **Copy** copies the full source, even when the excerpt is
+collapsed. Use the chevron to hide or reveal the text, or **Show more** to
+read the rest of that file.
+
+Each multi-file request takes this device's current view, **Raw** and collapse
+defaults when it arrives in the inbox, even if you haven't opened it. Changing
+the view affects that request; changing **Raw** or collapsing text affects only
+that file card. Each change also sets the default for later arrivals. The app
+keeps all pending requests' settings in memory and saves view preferences
+for up to 256 requests locally across restarts.
 
 ### File choices
 
 On a [file question](cli.md#file-questions), click the thumbnail or label to
 select a choice, including all files grouped under that label. **Expand**
 opens one file without selecting it. Compare shows alternatives side by side
-where space permits. **Submit** sends your selection.
+where space permits. **Submit** sends your selection and any feedback together.
 
 With a choice focused:
 

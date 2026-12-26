@@ -639,7 +639,7 @@
       "type": "object",
       "properties": {
         "feedback": {
-          "description": "`optional` (default) or `required_on_deny`.",
+          "description": "`optional` (default), `required_on_deny` or `disabled` (hide the feedback box).",
           "type": [
             "string",
             "null"

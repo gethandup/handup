@@ -397,7 +397,9 @@ on the phone. The code expires after 2 minutes and works once.
 
 Paired relay devices show up in `handup devices list`. Revoke one with
 `handup devices revoke <id>`. Revocation deletes the device's channel on the
-relay, ends its sessions, and makes its token useless.
+relay, ends its sessions, and makes its token useless. If the relay cannot be
+reached then, the daemon keeps retrying the channel deletion until it can
+(unless you change `remote.relay.url` to another relay).
 
 ## What the relay can and cannot see
 

@@ -50,7 +50,8 @@ Field properties:
 
 `feedback: "required_on_deny"` makes a reason mandatory when the human
 denies, so the agent always learns why (`handup deny ID` without `-m` is
-rejected).
+rejected). The default is `"optional"`. Set `input.feedback` to `"disabled"`
+to hide the feedback box in the app. Other clients can still send feedback.
 
 ## Reading the decision
 

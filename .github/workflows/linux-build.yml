@@ -70,7 +70,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           corepack enable && corepack prepare "pnpm@$PNPM_VERSION" --activate
-          rustup update stable --no-self-update && rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
+          echo 'RUSTUP_TOOLCHAIN=1.100.1' >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet "ziglang==$ZIG_VERSION"
@@ -97,7 +99,7 @@ jobs:
           export PATH="$RUNNER_TEMP/limits:$PATH"
           if ! make release-linux BUILD_VERSION="$BARE" RELEASE_DIR="$GITHUB_WORKSPACE/out" > "$log" 2>&1; then
             df -h .
-            grep -Eio 'context deadline exceeded|no space left on device|disk quota exceeded|permission denied|out of memory|signal: [a-z]+|exit status [0-9]+|release (failed|timed out)|failed to [a-z]+|error\[E[0-9]+\]|undefined symbol|linker command failed|building binaries|creating archives|linux packages|file already exists|not found|failed to run custom build command|SIGKILL|SIGSEGV|unexpected EOF|cargo zigbuild|[a-z0-9_]+-unknown-linux-(gnu|musl)' "$log" | tail -45 || true
+            grep -Eio 'context deadline exceeded|no space left on device|disk quota exceeded|permission denied|out of memory|signal: [a-z]+|exit status [0-9]+|release (failed|timed out)|failed to [a-z]+|error\[E[0-9]+\]|undefined symbol|linker command failed|building binaries|creating archives|linux packages|file already exists|not found|failed to run custom build command|SIGKILL|SIGSEGV|unexpected EOF|cargo zigbuild|[a-z0-9_]+-unknown-linux-(gnu|musl)|linking with|duplicate symbol|relocation [A-Z0-9_]+|unsupported [a-z]+|unable to [a-z]+|could not [a-z]+|compiler unexpectedly panicked' "$log" | sort | uniq -c || true
             # Error headlines only: no source snippets or file contents.
             grep -E '^(error(\[E[0-9]+\])?: |make(\[[0-9]+\])?: \*\*\*)' "$log" | cut -c1-200 | head -20
             exit 1

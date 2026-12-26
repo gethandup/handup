@@ -22,7 +22,7 @@ defaults:
 jobs:
   macos:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 140
     environment: release-build
     steps:
       - name: Check version
@@ -66,7 +66,7 @@ jobs:
           unzip -q -d "$RUNNER_TEMP/bin" "$RUNNER_TEMP/binstall.zip" cargo-binstall
           "$RUNNER_TEMP/bin/cargo-binstall" -y --force --locked --disable-strategies compile "tauri-cli@$TAURI_CLI_VERSION" > /dev/null
       - name: Build
-        timeout-minutes: 45
+        timeout-minutes: 120
         working-directory: src
         env:
           CARGO_TERM_COLOR: never

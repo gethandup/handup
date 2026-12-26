@@ -29,7 +29,7 @@ jobs:
   # release tag at HEAD.
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 145
+    timeout-minutes: 90
     environment: release-build
     steps:
       - name: Check ref
@@ -70,9 +70,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           corepack enable && corepack prepare "pnpm@$PNPM_VERSION" --activate
-          rustup toolchain install 1.100.1 --profile minimal --no-self-update
-          rustup default 1.100.1
-          echo 'RUSTUP_TOOLCHAIN=1.100.1' >> "$GITHUB_ENV"
+          rustup update stable --no-self-update && rustup default stable
           mkdir -p "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet "ziglang==$ZIG_VERSION"
@@ -83,23 +81,13 @@ jobs:
           echo "$GORELEASER_SHA256  $RUNNER_TEMP/goreleaser.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/goreleaser.tgz" -C "$RUNNER_TEMP/bin" goreleaser
       - name: Build
-        timeout-minutes: 125
+        timeout-minutes: 75
         working-directory: src
         env:
           CARGO_TERM_COLOR: never
         run: |
           log="$RUNNER_TEMP/build.log"
-          df -h .
-          mkdir "$RUNNER_TEMP/limits"
-          cat > "$RUNNER_TEMP/limits/goreleaser" <<'EOF'
-          #!/bin/bash
-          exec "$RUNNER_TEMP/bin/goreleaser" "$@" --timeout 115m --parallelism 1
-          EOF
-          chmod +x "$RUNNER_TEMP/limits/goreleaser"
-          export PATH="$RUNNER_TEMP/limits:$PATH"
           if ! make release-linux BUILD_VERSION="$BARE" RELEASE_DIR="$GITHUB_WORKSPACE/out" > "$log" 2>&1; then
-            df -h .
-            grep -Eio 'context deadline exceeded|no space left on device|disk quota exceeded|permission denied|out of memory|signal: [a-z]+|exit status [0-9]+|release (failed|timed out)|failed to [a-z]+|error\[E[0-9]+\]|undefined symbol|linker command failed|building binaries|creating archives|linux packages|file already exists|not found|failed to run custom build command|SIGKILL|SIGSEGV|unexpected EOF|cargo zigbuild|[a-z0-9_]+-unknown-linux-(gnu|musl)|linking with|duplicate symbol|relocation [A-Z0-9_]+|unsupported [a-z]+|unable to [a-z]+|could not [a-z]+|compiler unexpectedly panicked' "$log" | sort | uniq -c || true
             # Error headlines only: no source snippets or file contents.
             grep -E '^(error(\[E[0-9]+\])?: |make(\[[0-9]+\])?: \*\*\*)' "$log" | cut -c1-200 | head -20
             exit 1
@@ -117,7 +105,6 @@ jobs:
 
   # Linux x86_64 desktop AppImage/deb/rpm. Ubuntu 22.04 keeps the AppImage's glibc floor low.
   linux-desktop:
-    if: inputs.ref != 'v0.1.24'
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     environment: release-build
@@ -201,7 +188,6 @@ jobs:
   # (optional, FCM push; a release-build environment secret) is baked into the
   # APK, so it is the one secret this job sees. The signing keystore never is.
   android:
-    if: inputs.ref != 'v0.1.24'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     environment: release-build

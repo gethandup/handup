@@ -284,7 +284,7 @@ See [request source](docs/public/cli.md#request-source).
 | Command | Agent use |
 | --- | --- |
 | `ask` | Submit: `handup ask --title 'Deploy staging' --command './deploy staging' --wait --json`; full JSON: `handup ask --request - --wait --json` (content flags such as `--title`/`--kind`/`--option` are rejected; put them in the JSON); notice needing no reply: `--kind info` (do not wait) |
-| `wait` | `handup wait ID --json` (`--hermes` scopes it to this Hermes session and claims notice replies once) blocks until terminal status and retries a lost daemon connection for up to a minute. Desktop execution returns top-level `run_result` |
+| `wait` | `handup wait ID --json` waits for decisions and retries a lost daemon connection for up to a minute. Notices check once by default (`--notice-wait-seconds 0..300`); exit 2 with `wait_timed_out: true` leaves the notice pending. Desktop execution returns top-level `run_result` |
 | `status` | `handup status ID --json` checks current status; desktop execution returns `decision.run_result` |
 | `cancel` | `handup cancel ID --json` cancels pending work |
 | `delete` | Human only: `handup delete ID... [--yes] [--json]` permanently removes pending/resolved requests, audit rows and unshared previews; pending ones cancel first. Requires `--yes` without a terminal. JSON `{deleted, missing}`; exit 0 if all found, 4 for missing IDs/refusal/error |
@@ -470,11 +470,12 @@ in `~/.hermes/config.yaml`. Read `HERMES_SESSION_ID` in this turn's terminal and
 pass its exact value as `session` on every MCP approval, question and notice.
 The shared server never reuses a session or appends replies. CLI `ask` and
 `notify` with `--agent hermes` read the ID automatically. Use `wait:false`
-for decisions. For every pending decision and each notice whose optional
-reply should wake this chat, start one
+for decisions. For every pending decision start one
 `terminal(command="handup wait <id> --hermes --json", background=true, notify_on_complete=true)`
 in this session before ending the turn. If completion notifications are off,
-keep waiting for decisions via MCP. Dismissal can also wake you; neither
+keep waiting for decisions via MCP. Save notice IDs and check on later turns
+with `handup wait ID --hermes --notice-wait-seconds 0 --json` to claim
+`notice_replies` once in the originating chat. Don't rearm a pending check. Neither
 completion nor a notice reply grants permission.
 
 Short client timeouts (omp, Codex, Claude Code): pass `"wait":false` and save the id; follow the pending result's message. With a `handup push active` note (the OpenCode plugin's, the omp extension's, or under Claude Code from `handup mcp` when the asyncRewake Stop hook is installed), end the turn for the watched ids and the decision wakes you; do not also poll or start background CLI waiters for them. Otherwise call `wait_requests` {"ids":[…], "max_wait_seconds"?} (default 25, max 300) until `pending` is empty before ending the turn. Result: `{"decided":[decision JSON], "pending":[ids], "message"}`, plus `notices` {ids, message} for undismissed info notices, which are never pending. Blocking calls stop after 300s with `status: pending`. Pending is neither approval nor an answer; the same id recovers the decision after a reconnect, so never create a duplicate. `check_request` {"id"} reads status without waiting; `list_requests` {"status"?, "session"?, "agent"?, "limit"?} recovers ids after context loss; `cancel_request` {"id"} retracts a request you no longer need, never to dodge a decision.

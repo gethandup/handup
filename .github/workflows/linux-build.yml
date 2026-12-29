@@ -69,6 +69,8 @@ jobs:
           # Authenticated GitHub lookups: anonymous ones can fail on shared runners and binstall then compiles for 15+ minutes.
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           corepack enable && corepack prepare "pnpm@$PNPM_VERSION" --activate
           rustup update stable --no-self-update && rustup default stable
           mkdir -p "$RUNNER_TEMP/bin" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"

@@ -57,7 +57,18 @@ when Hermes reports completion. A completed job alone isn't approval. If the
 job fails or notifications are disabled, use `check_request` or `wait_requests`
 with the same ID before acting.
 
-Notices need no answer. Only start the same background job for a notice if
-you want its optional reply to wake you. It claims the reply once in
-`notice_replies`. A dismissal can also wake you with an empty list. Neither
-a reply nor a dismissal grants permission.
+Save routine notice IDs without starting background jobs. For notices `wait`
+checks once by default. To wake on a reply within a minute, add
+`--notice-wait-seconds 60` to the background job (maximum 300 seconds).
+Exit 2 with `wait_timed_out: true` leaves the notice pending.
+Don't restart the job. After that window a reply won't wake Hermes.
+
+On later turns, check saved IDs in the original chat, including after a restart:
+
+```sh
+handup wait <id> --hermes --notice-wait-seconds 0 --json
+```
+
+Keep pending IDs for another turn. A completed notice returns `notice_replies`
+with the written reply once, or an empty list for a silent dismissal or a
+reply already claimed. Neither a reply nor a dismissal grants permission.

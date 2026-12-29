@@ -331,10 +331,24 @@ reply is delivered once through `POST /v1/notice-replies` (MCP, the omp
 extension and Claude Code hooks claim it; see
 [notice replies](agents/mcp.md#notice-replies)).
 
+If you explicitly watch a notice, `handup wait ID` and `ask --kind info --wait`
+check once by default. Use `handup wait ID --notice-wait-seconds 60 --json`
+to watch for a minute (maximum 300 seconds). The limit applies
+only to notices. A local timeout exits 2 with `status: pending` and
+`wait_timed_out: true`. It leaves the notice open and claims no reply.
+Older clients waited indefinitely. Update scripts to keep the ID for a later
+turn instead of retrying in a loop or treating exit 2 as request expiry.
+Already running processes retain their old behavior.
+
+If OpenCode reports `handup push active`, skip the CLI waiter. In the matching
+`OPENCODE_SESSION_ID`, a CLI notice wait shares the plugin's once-only reply
+claim. If another consumer got the reply, `feedback` is null. Use `handup status ID --json`
+for a read-only record, including feedback already delivered.
+
 In [Hermes](agents/hermes.md), start `handup wait ID --hermes --json` in a
-background terminal with completion notifications for each pending decision
-or desired notice reply. It requires `HERMES_SESSION_ID` and a matching Hermes
-request. For notices it returns `{id, kind, notice_replies}`; dismissal can
+background terminal with completion notifications for each pending decision.
+It requires `HERMES_SESSION_ID` and a matching Hermes
+request. For terminal notices it returns `{id, kind, notice_replies}`; dismissal can
 produce an empty list. This is never permission.
 
 Desktop **Run** decisions carry `run_result`. `handup wait ID --json` (and

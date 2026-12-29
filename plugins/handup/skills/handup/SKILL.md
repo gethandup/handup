@@ -46,8 +46,11 @@ the server: after a restart, check saved ids and resume waiting.
 `HERMES_SESSION_ID` as `session` on every MCP call, use `"wait":false`, and before
 ending the turn start one
 `terminal(command="handup wait <id> --hermes --json", background=true, notify_on_complete=true)`
-per pending decision and per notice whose reply should wake this chat. A
-completion, dismissal or notice reply never grants permission.
+per pending decision. Save notice IDs. Check them on later turns with
+`handup wait ID --hermes --notice-wait-seconds 0 --json` and read `notice_replies`.
+Notice waits check once by default. Exit 2 with `wait_timed_out`
+leaves the notice pending; don't rearm. Skip CLI waiters when push is active.
+A completion, dismissal or notice reply never grants permission.
 
 Decision JSON: `{id, status, option, feedback, content_hash}` plus `fields` or
 `answers`. Denials return isError=false; daemon/API failures return isError=true,
